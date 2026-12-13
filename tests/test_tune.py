@@ -10,9 +10,9 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from speaking_recorder import tune
-from speaking_recorder.core.takes import scan_recordings, take_processing
-from speaking_recorder.tune import native, render
+from audio_tower import tune
+from audio_tower.core.takes import scan_recordings, take_processing
+from audio_tower.tune import native, render
 
 RATE = 48000
 
@@ -150,6 +150,12 @@ class _OldLib:
             "ta_monitor_tap_filled"),
         10: ("ta_set_mix", "ta_monitor_set_mix"),
         12: ("ta_monitor_start_dual",),
+        13: (),  # no Grip engine
+        14: (),  # Grip only
+        15: (),
+        16: (),
+        17: (),
+        18: (),
         11: ("ta_loopback_start_process",),
     }
 
@@ -177,7 +183,7 @@ class OldDllTests(unittest.TestCase):
         """A DLL without the new symbols makes song mode fall back instead of raising."""
         from unittest.mock import patch
 
-        for version in (5, 6, 7, 8, 9, 10, 11, 12):
+        for version in (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             with self.subTest(version=version), patch.object(native, "_lib", None), \
                     patch.object(native.sys, "platform", "win32"), \
                     patch.object(native.ctypes, "CDLL", return_value=_OldLib(version)):
@@ -188,6 +194,27 @@ class OldDllTests(unittest.TestCase):
 
 
 class PresetTests(unittest.TestCase):
+    def test_only_remaining_versions_are_selectable(self):
+        from audio_tower.tune.presets import PRESETS
+        self.assertEqual(list(PRESETS), [1, 3, 4, 5, 7, 9])
+        self.assertNotIn(6, native.ENGINES)
+        self.assertNotIn(8, native.ENGINES)
+
+    def test_no_tune_has_no_version_prefix_and_keeps_pitch_off(self):
+        from audio_tower.tune.presets import PRESETS, version_label
+
+        self.assertEqual(version_label(4), "노튠")
+        self.assertEqual(PRESETS[4].strength, tune.OFF)
+        self.assertTrue(PRESETS[4].use_mix(True))
+        self.assertFalse(PRESETS[4].use_mix(False))
+
+    def test_grip_selects_its_own_engine_without_classic_parameters(self):
+        from audio_tower.tune.presets import PRESETS
+        grip = PRESETS[5]
+        self.assertEqual(native.ENGINES[grip.engine], 3)
+        self.assertIsNone(native._classic(grip.engine, grip.strength))
+        self.assertIsNone(native._classic(grip.engine, tune.OFF))
+
     def test_ver3_is_mode3_without_classic_presets(self):
         """VER3 is the mode3 chain (engine 2); its presets live in the DLL, not in PRESETS."""
         self.assertEqual({version for version, _ in native.PRESETS}, {tune.VER2})
@@ -302,8 +329,182 @@ class TuneFileHintTests(unittest.TestCase):
                         self.assertEqual(hints, [])
 
 
-@unittest.skipUnless(sys.platform == "win32", "native Windows DLL")
+@unittest.skipUnless(sys.platform in ("win32", "darwin"), "native DSP")
 class AutoTuneTests(unittest.TestCase):
+    def test_grip_moves_a_flat_b_to_b_in_the_reference_scale(self):
+        from audio_tower.tune.presets import PRESETS
+        grip = PRESETS[5]
+        with TemporaryDirectory() as folder:
+            source, out = Path(folder) / "in.wav", Path(folder) / "out.wav"
+            write_tone(source, 237.0)
+            tune.tune_file(source, out, grip.strength, grip.default_key, version=grip.engine,
+                           mix=grip.built_in_mix)
+            self.assertAlmostEqual(measure_hz(out), 246.94, delta=1.0)
+
+    def test_grip_limits_vowel_formant_drift_when_pitch_rises(self):
+        # Synthetic 119 Hz vowel, with known resonances. Tuning to B2 raises
+        # harmonics by 3.76%. Measure the envelope separately from the pitch.
+        peaks = [(640, 110, 1), (1510, 100, .75), (2710, 115, .5)]
+        weights = [sum(g / (1 + ((119*k-f)/width)**2) for f, width, g in peaks)
+                   for k in range(1, 42)]
+        wavelet = [sum(w * math.sin(k*phase) for k, w in enumerate(weights, 1))
+                   for phase in (2*math.pi*119*i/RATE for i in range(RATE//2))]
+        gain = 14000 / max(map(abs, wavelet))
+        pcm = struct.pack(f"<{len(wavelet)}h", *(round(x*gain) for x in wavelet))
+        tuner = tune.AutoTune(RATE, key=(9, False), version=native.GRIP)
+        self.addCleanup(tuner.close)
+        out = struct.unpack(f"<{len(wavelet)}h", tuner.process(pcm))[RATE//4:]
+        windowed = [x*(1-math.cos(2*math.pi*i/(len(out)-1))) for i, x in enumerate(out)]
+
+        def power(freq):
+            step = 2*math.pi*freq/RATE
+            return sum(x*math.sin(step*i) for i, x in enumerate(windowed))**2 + sum(
+                x*math.cos(step*i) for i, x in enumerate(windowed))**2
+
+        for band, centre in [(range(4, 8), 640), (range(10, 15), 1510), (range(17, 27), 2710)]:
+            freqs = [123.470825*k for k in band]
+            energies = [power(f) for f in freqs]
+            observed = sum(f*p for f, p in zip(freqs, energies)) / sum(energies)
+            self.assertLess(abs(observed-centre), .022*centre)
+
+    def test_grip_steps_between_vowels_and_releases_fricatives(self):
+        # B3 -> C#4 across a 46 ms glide, followed by a high unvoiced sound.
+        hz = [237.]*10000 + [237 + 30*i/2199 for i in range(2200)] + [267.]*12000 + [7800.]*5000
+        phase, samples = 0., []
+        for f in hz:
+            phase += 2*math.pi*f/RATE
+            samples.append(round(8500*math.sin(phase)))
+        pcm = struct.pack(f"<{len(samples)}h", *samples)
+        tuner = tune.AutoTune(RATE, key=(9, False), version=native.GRIP)
+        self.addCleanup(tuner.close)
+        self.assertEqual(tuner.latency, 8 + 168 + 106)
+        out = b"".join(tuner.process(pcm[i:i+254]) for i in range(0, len(pcm), 254))
+        other = tune.AutoTune(RATE, key=(9, False), version=native.GRIP, live=False)
+        self.addCleanup(other.close)
+        self.assertEqual(out, other.process(pcm))
+        data = struct.unpack(f"<{len(samples)}h", out)
+        crossings = [i for i in range(9000, 15000) if data[i] < 0 <= data[i+1]]
+        periods = [RATE/(b-a) for a, b in zip(crossings, crossings[1:])]
+        self.assertAlmostEqual(sum(periods[:4])/4, 246.94, delta=2)
+        self.assertAlmostEqual(sum(periods[-4:])/4, 277.18, delta=2)
+        self.assertLessEqual(sum(252 < p < 272 for p in periods), 5)
+        self.assertEqual(data[26700:28000], tuple(samples[26700-tuner.latency:28000-tuner.latency]))
+
+    def test_grip_holds_a_brief_boundary_crossing_and_accepts_deliberate_steps(self):
+        tuner = tune.AutoTune(RATE, version=native.GRIP)
+        self.addCleanup(tuner.close)
+        phase = 0.
+
+        def sing(hz, ms):
+            nonlocal phase
+            samples = []
+            for _ in range(ms*48):
+                phase += 2*math.pi*hz/RATE
+                samples.append(round(7000*math.sin(phase)))
+            tuner.process(struct.pack(f"<{len(samples)}h", *samples))
+            return tuner.state()[1]
+
+        self.assertAlmostEqual(sing(220, 150), 220, delta=.5)
+        self.assertAlmostEqual(sing(229, 18), 220, delta=.5)
+        self.assertAlmostEqual(sing(220, 70), 220, delta=.5)
+        self.assertAlmostEqual(sing(233, 25), 233.08, delta=.5)
+        self.assertAlmostEqual(sing(220, 30), 220, delta=.5)
+        self.assertAlmostEqual(sing(229, 60), 233.08, delta=.5)
+        # After a phrase, skip a fleeting unfamiliar note, but accept a
+        # centered semitone and clear the phrase after a long pause.
+        self.assertAlmostEqual(sing(233, 1100), 233.08, delta=.5)
+        self.assertAlmostEqual(sing(242, 44), 233.08, delta=.5)
+        self.assertAlmostEqual(sing(247, 30), 246.94, delta=.5)
+        tuner.process(bytes(RATE*3))
+        self.assertAlmostEqual(sing(247, 150), 246.94, delta=.5)
+        self.assertAlmostEqual(sing(256, 45), 261.63, delta=.5)
+
+    def test_grip_rearticulates_a_repeated_a_without_retriggering_on_sustain(self):
+        samples = [int((200 if 9000 <= i < 9300 else 10000)*math.sin(2*math.pi*440*i/RATE))
+                   for i in range(16000)]
+        pcm = struct.pack("<16000h", *samples)
+        tuner = tune.AutoTune(RATE, key=(9, False), version=native.GRIP)
+        self.addCleanup(tuner.close)
+        y = struct.unpack("<16000h", tuner.process(pcm))
+        crossings = [i for i in range(9740, 15999) if y[i] < 0 <= y[i+1]]
+        hz = [RATE/(b-a) for a, b in zip(crossings, crossings[1:])]
+        self.assertGreater(max(hz[:3]), 445)
+        self.assertLess(max(hz[8:]), 445)
+
+    def test_glide_traverses_the_gap_then_locks(self):
+        phase, samples = 0., []
+        for hz in [237.]*10000 + [237 + 30*i/2199 for i in range(2200)] + [267.]*20000:
+            phase += 2*math.pi*hz/RATE
+            samples.append(round(8500*math.sin(phase)))
+        tuner = tune.AutoTune(RATE, key=(9, False), version=native.GLIDE)
+        self.addCleanup(tuner.close)
+        data = struct.unpack("<32200h", tuner.process(struct.pack("<32200h", *samples)))
+        crossings = [i for i in range(9000, 32199) if data[i] < 0 <= data[i+1]]
+        hz = [RATE/(b-a) for a, b in zip(crossings, crossings[1:])]
+        self.assertGreater(sum(252 < f < 272 for f in hz), 10)
+        self.assertAlmostEqual(sum(hz[-10:])/10, 277.18, delta=1)
+
+    def test_clean_partly_follows_fast_speech_then_centres_the_held_vowel(self):
+        tuner = tune.AutoTune(RATE, version=9, key=(3, False))
+        self.addCleanup(tuner.close)
+        phase, samples = 0., []
+        for hz in [225.]*9600 + [225 + 80*i/4799 for i in range(4800)] + [305.]*9600:
+            phase += 2*math.pi*hz/RATE
+            samples.append(round(8000*math.sin(phase)))
+        data = struct.unpack("<24000h", tuner.process(struct.pack("<24000h", *samples)))
+        crossings = [i + data[i]/(data[i]-data[i+1]) for i in range(len(data)-1)
+                     if data[i] < 0 <= data[i+1]]
+        cycles = [(a, RATE/(b-a)) for a, b in zip(crossings, crossings[1:])]
+        # The fast ramp still moves through the C4 plateau, then holds Eb4.
+        ramp = [hz for i, hz in cycles if 10100 < i < 14600 and 255 < hz < 268]
+        self.assertGreaterEqual(len(ramp), 7)
+        self.assertGreater(max(ramp)-min(ramp), 6)
+        self.assertTrue(all(abs(hz-311.13) < .5 for _, hz in cycles[-20:]))
+
+    def test_clean_locks_without_mix_or_tail(self):
+        with TemporaryDirectory() as folder:
+            source, result = Path(folder)/"tone.wav", Path(folder)/"clean.wav"
+            size = write_tone(source, 225)
+            tune.tune_file(source, result, version=9, mix=True, key=(3, False))
+            with wave.open(str(result)) as wav:
+                self.assertEqual(wav.getnframes(), size)
+                output = wav.readframes(size)
+            self.assertAlmostEqual(measure_hz(result), 233.08, delta=1)
+            with wave.open(str(source)) as wav:
+                pcm = wav.readframes(size)
+            live = tune.AutoTune(RATE, version=9, key=(3, False), mix=True)
+            self.addCleanup(live.close)
+            data = b"".join(live.process(pcm[i:i+254]) for i in range(0, len(pcm), 254))
+            data += live.process(bytes(RATE))
+            self.assertEqual(output, data[2*live.latency:2*(live.latency+size)])
+            self.assertFalse(any(data[2*(size+RATE//20):]))
+
+    def test_removed_engine_id_is_ignored(self):
+        tuner = tune.AutoTune(RATE, version=tune.VER1)
+        self.addCleanup(tuner.close)
+        lib = native._load()
+        lib.ta_set_engine(tuner._handle, 6)
+        self.assertEqual(lib.ta_latency(tuner._handle), tuner.latency)
+
+    def test_timbres_cross_live_file_boundary(self):
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "input.wav"
+            write_voice(source, hz=237)
+            with wave.open(str(source)) as stream:
+                pcm = stream.readframes(RATE)
+        outputs = set()
+        for version in (5, 7):
+            live = tune.AutoTune(RATE, key=(9, False), version=version)
+            file = tune.AutoTune(RATE, key=(9, False), version=version, live=False)
+            self.addCleanup(live.close)
+            self.addCleanup(file.close)
+            out = b"".join(live.process(pcm[i:i+254]) for i in range(0, len(pcm), 254))
+            self.assertEqual(out, file.process(pcm))
+            self.assertEqual(live.latency, 282)
+            self.assertAlmostEqual(live.state()[1], 246.94, delta=1)
+            outputs.add(out)
+        self.assertEqual(len(outputs), 2)
+
     def test_dll_loads_with_fixed_latency(self):
         self.assertTrue(tune.available())
         tuner = tune.AutoTune(RATE)
@@ -312,20 +513,23 @@ class AutoTuneTests(unittest.TestCase):
         self.assertEqual(len(tuner.process(bytes(960))), 960)
         tuner.close()
 
-    def test_dll_is_version_13(self):
-        self.assertEqual(native._load().ta_version(), 13)
+    def test_dll_is_version_19(self):
+        self.assertEqual(native._load().ta_version(), 19)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows audio or baseline DLL")
     def test_process_capture_rejects_zero_without_system_fallback(self):
         lib = native._load()
         self.assertFalse(lib.ta_loopback_start_process(0, None, 0))
         self.assertFalse(lib.ta_loopback_running())
         self.assertEqual(tune.AutoTune(RATE, version=tune.VER3).latency, 59)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows audio or baseline DLL")
     def test_mr_capture_keeps_the_perf_counter_timeline(self):
         """Silence fills the capture while nothing plays (this test plays nothing)."""
         import time
 
-        capture = tune.LoopbackCapture()
+        from audio_tower.platforms.windows.native import LoopbackCapture
+        capture = LoopbackCapture()
         before = time.perf_counter()
         capture.start()
         self.assertTrue(capture.alive())
@@ -340,6 +544,7 @@ class AutoTuneTests(unittest.TestCase):
         self.assertGreater(frames, 0.3 * RATE)
         self.assertLess(frames, 0.7 * RATE)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows audio or baseline DLL")
     def test_renders_match_v7(self):
         """Every version renders byte-identical to the version-7 DLL (the v8 gate stays off)."""
         import _ctypes
@@ -416,6 +621,7 @@ class AutoTuneTests(unittest.TestCase):
                     self.assertLessEqual(max(map(abs, out)), ceiling)  # limiter: <= -1 dBFS
                     self.assertGreater(max(map(abs, out[total:])), 33)  # a real tail (> -60 dBFS), not padding
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows audio or baseline DLL")
     def test_ver1_and_ver2_unchanged(self):
         """VER1 takes are byte-identical to the version-6 DLL (engine 0 untouched); VER2 still tunes.
 

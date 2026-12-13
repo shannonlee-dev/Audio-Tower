@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from speaking_recorder.config import APP_NAME, Mode
+from audio_tower.config import APP_NAME, Mode
 
 from .library import LibraryView
 from .tk_theme import center_window, set_app_icon

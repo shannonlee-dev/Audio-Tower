@@ -13,12 +13,12 @@ try:
 except ImportError:  # pragma: no cover - Qt is only installed in the Windows venv
     QApplication = None
 
-from speaking_recorder.core.routes import Output, routes
+from audio_tower.core.routes import Output, routes
 
 
 def qt():
     app = QApplication.instance() or QApplication([])
-    from speaking_recorder.qtui import theme
+    from audio_tower.qtui import theme
     theme.apply(app)
     return app
 
@@ -27,8 +27,8 @@ def qt():
 class MetroTests(unittest.TestCase):
     def setUp(self):
         qt()
-        from speaking_recorder.qtui.metro import Metro
-        from speaking_recorder.qtui.theme import CHROME, VOICE
+        from audio_tower.qtui.metro import Metro
+        from audio_tower.qtui.theme import CHROME, VOICE
         self.VOICE, self.CHROME = VOICE, CHROME
         self.map = Metro()
         self.map.resize(1400, 640)
@@ -77,6 +77,26 @@ class MetroTests(unittest.TestCase):
         self.assertIn("송출 꺼짐", labels)
         self.assertIn("Chrome · 음소거", labels)  # the device station says why it is dark
 
+    def test_output_db_follows_the_listening_device_without_lighting_a_route(self):
+        local, other = "Headphones", "Speakers"
+        devices = {local: Output(local, local, "이어폰"), other: Output(other, other, "스피커")}
+        m = self.map
+
+        def draw(db, **opts):
+            m.draw("Mic", local, False, False, False, 0, 0, 0, True, "", None, -24, 0,
+                   routes({}, local), devices=devices, default_output=other, local_db=db, **opts)
+            return {s.key: s.value for s in m.stations}
+
+        values = draw(-19.25)
+        self.assertEqual(values["earphones"], "-19.2 dBFS")
+        self.assertEqual(values["second"], "")
+        self.assertNotIn("earphones", m.active)
+        self.assertEqual(draw(None)["earphones"], "측정 대기")
+        self.assertEqual(draw(-110)["earphones"], "무음")
+        self.assertNotIn("-19.2 dBFS", draw(-19.25, local_muted=True).values())
+        self.assertNotIn("-19.2 dBFS", draw(-19.25, missing_output=True).values())
+        self.assertEqual(draw(-18, preview=True)["earphones"], "-18.0 dBFS")
+
     def test_tune_station_sits_between_input_and_outputs_and_is_passed_when_off(self):
         m = self.map
         mic = "Mic/Line/Inst 1-2(2- MiniFuse 1 Start)"
@@ -86,16 +106,21 @@ class MetroTests(unittest.TestCase):
                    -25.0, -30.0, .2, routes({}, "Headphones"), True, tuned=tuned)
             return m.texts()
 
-        labels = draw(True, "하드튠 MAX")
+        labels = draw(True, "VER1 스냅")
         self.assertIn("오토튠", labels)
-        self.assertIn("하드튠 MAX", labels)
+        self.assertIn("VER1 스냅", labels)
         self.assertIn("tune", m.active)
         stations = {st.key: st for st in m.stations}
         self.assertLess(stations["input"].x, stations["tune"].x)  # input -> tune, left to right
         self.assertLess(stations["tune"].x, stations["earphones"].x)
         self.assertTrue(stations["tune"].transfer)
 
-        labels = draw(False, "보정 없음")
+        for label in ("VER5 그립", "VER7 글라이드", "VER9 클린"):
+            self.assertIn(label, draw(True, label))
+        self.assertIn("tune", m.active)
+        self.assertIn("노튠", draw(False, "노튠"))
+        self.assertNotIn("tune", m.active)
+        labels = draw(False, "")
         self.assertIn("꺼짐 · 통과", labels)
         self.assertNotIn("tune", m.active)
         self.assertTrue(m.segment("tune").on)  # the voice runs on past the tuner
@@ -152,6 +177,69 @@ class MetroTests(unittest.TestCase):
         draw(fuse, jbl, {fuse: (.2, False)})  # another app on my voice's device
         self.assertIn("earphones", m.active)
         self.assertIn("local", m.active)
+
+    def test_direct_default_branch_is_separate_from_windows_and_clears_on_unplug(self):
+        m = self.map
+        for size in ((640, 380), (1400, 640)):
+            m.resize(*size)
+            devices = {"USB": Output("USB", "MiniFuse 1", "라인 출력"),
+                       "Buds": Output("Buds", "Buds", "이어폰", default=True)}
+
+            def draw(mirror=""):
+                m.draw("Mic", "USB", True, False, False, 0, 0, 0, True, "VER3",
+                       None, None, 0, routes({}, "USB"), devices=devices, default_output="Buds",
+                       partner="USB", voice_target="Buds", mirror=mirror)
+            draw()
+            branch = m.segment("voice_target")
+            self.assertEqual(branch.color, self.VOICE)
+            self.assertFalse(branch.on)
+            self.assertTrue(m.segment("local").on)
+            win = m.segment("win1")
+            self.assertTrue(win.on)
+            x, y = branch.points[-1]
+            self.assertEqual(m.edge_at(x - 25, y), "voice_target")
+            self.assertEqual(m.edge_at(x - 25, win.points[-1][1]), "win1")
+            draw("Buds")
+            self.assertTrue(m.segment("voice_target").on)
+            self.assertTrue(m.segment("local").on)
+            self.assertFalse(m.segment("virtual").on)
+            self.assertIn("second", m.active)
+            devices["Buds"] = Output("Buds", "Buds", "이어폰", muted=True, default=True)
+            draw("Buds")
+            self.assertFalse(m.segment("voice_target").on)
+            self.assertIn("내 목소리 · 음소거", m.texts())
+            del devices["Buds"]
+            draw()
+            self.assertIsNone(m.segment("voice_target"))
+            self.assertNotIn("voice_target", dict(m.edges))
+
+    def test_voice_switched_to_default_keeps_lane_order_and_a_way_back(self):
+        # 오토튠 → 기본 출력 switched my voice from the interface to the default output: the
+        # interface stays in the first lane (dashed line back to it), the branch to the
+        # default output lights instead of the two devices swapping places.
+        m = self.map
+        devices = {"USB": Output("USB", "MiniFuse 1", "라인 출력"),
+                   "Buds": Output("Buds", "Buds", "이어폰", default=True)}
+        m.draw("Mic", "Buds", True, False, False, 0, 0, 0, True, "VER1",
+               None, None, 0, routes({}, "Buds"), devices=devices, default_output="Buds",
+               partner="USB", voice_target="Buds", home="USB", switch_only=True)
+        self.assertEqual(m.lanes, ["USB", "Buds"])
+        self.assertTrue(m.segment("voice_target").on)
+        self.assertIsNone(m.segment("local"))
+        back = m.segment("voice_home")
+        self.assertFalse(back.on)
+        x, y = back.points[-1]
+        self.assertEqual(m.edge_at(x - 25, y), "voice_home")
+        texts = m.texts()
+        self.assertIn("내 목소리 · 재생 중", texts)
+        # Back on the interface (or the default changed): the old layout, no way-back line.
+        m.draw("Mic", "USB", True, False, False, 0, 0, 0, True, "VER1",
+               None, None, 0, routes({}, "USB"), devices=devices, default_output="Buds",
+               partner="USB", voice_target="Buds", home="USB", switch_only=True)
+        self.assertEqual(m.lanes, ["USB", "Buds"])
+        self.assertIsNone(m.segment("voice_home"))
+        self.assertTrue(m.segment("local").on)
+        self.assertFalse(m.segment("voice_target").on)
 
     def test_segments_are_clickable_and_resume_by_drawing_in(self):
         m = self.map
@@ -282,7 +370,7 @@ class TypeTests(unittest.TestCase):
     def test_all_four_pretendard_weights_are_bundled_and_distinct(self):
         from PySide6.QtGui import QFontDatabase, QFontInfo
 
-        from speaking_recorder.qtui import theme
+        from audio_tower.qtui import theme
 
         qt()
         self.assertEqual(theme.load_fonts(), "Pretendard")
@@ -299,13 +387,13 @@ class MapActionTests(unittest.TestCase):
         qt()
 
     def test_edges_switch_their_own_connection(self):
-        from speaking_recorder.qtui.console import Console
-        from speaking_recorder.qtui.metro import Metro
+        from audio_tower.qtui.console import Console
+        from audio_tower.qtui.metro import Metro
 
         diagram = Metro()
         self.addCleanup(diagram.deleteLater)
-        app = Mock(monitor_on=True, autotune_level=1, autotune_version=3, state="idle")
-        desk = SimpleNamespace(app=app, view=Mock(local_index=0, cable_index=1), tune_back=None,
+        app = Mock(monitor_on=True, autotune_version=3, state="idle")
+        desk = SimpleNamespace(app=app, view=Mock(local_index=0, cable_index=1),
                                toggle_voice=Mock(), toggle_share=Mock(), toggle_preview=Mock(),
                                render=Mock(), endpoints=None, diagram=diagram, root=None)
         Console.toggle_edge(desk, "virtual")
@@ -315,8 +403,8 @@ class MapActionTests(unittest.TestCase):
         Console.toggle_edge(desk, "preview")
         desk.toggle_preview.assert_called_once()
         Console.toggle_edge(desk, "tune")  # tuned -> past the tuner, mic stays on
-        app.toggle_listen.assert_called_with(0)
-        app.autotune_level, app.autotune_version = 0, 0
+        app.toggle_listen.assert_called_once_with(3)
+        app.toggle_listen.reset_mock()
         Console.toggle_edge(desk, "tune")  # and back to the version it had
         app.toggle_listen.assert_called_with(3)
         app.monitor_on = False
@@ -336,7 +424,8 @@ class MapActionTests(unittest.TestCase):
         desk.refresh_at = 9
         diagram.lanes = ["Phones", "JBL"]
         desk.toggle_voice.reset_mock()
-        with patch("speaking_recorder.qtui.console.set_default") as make:
+        desk.services = Mock()
+        with patch.object(desk.services, "set_default") as make:
             Console.toggle_edge(desk, "win0")
             make.assert_called_once_with("{phones}")  # radio: the old default goes dark
             self.assertEqual(desk.refresh_at, 0)
@@ -353,7 +442,7 @@ class MapActionTests(unittest.TestCase):
         app.toggle_listen.assert_not_called()
 
     def test_preview_restores_dual_without_turning_on_a_mic(self):
-        from speaking_recorder.qtui.console import Console
+        from audio_tower.qtui.console import Console
         desk = Console.__new__(Console)
         desk.app = Mock(state="idle", monitor_on=True, dual=True)
         desk.view = Mock()
@@ -374,8 +463,8 @@ class MapActionTests(unittest.TestCase):
         desk.app.both_outputs.assert_called_once()
 
     def test_device_dialog_applies_live_and_cancel_restores(self):
-        from speaking_recorder.qtui.console import Console
-        from speaking_recorder.qtui.kit import Root
+        from audio_tower.qtui.console import Console
+        from audio_tower.qtui.kit import Root
 
         root = Root()
         self.addCleanup(root.destroy)
@@ -406,15 +495,15 @@ class AppShellTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).parent))
         from test_recorder import FakeAudio
 
-        from speaking_recorder.qtui import kit
-        from speaking_recorder.ui import controller
+        from audio_tower.qtui import kit
+        from audio_tower.ui import controller
 
         root = kit.Root()
         self.addCleanup(root.destroy)
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(controller, "desktop_folder", return_value=Path(folder)), \
-                patch.object(controller, "settings_file", return_value=Path(folder) / "prefs.json"), \
-                patch("speaking_recorder.qtui.dialogs.notice"):
+                patch("audio_tower.platforms.windows.desktop.desktop_folder", return_value=Path(folder)), \
+                patch("audio_tower.platforms.windows.desktop.settings_file", return_value=Path(folder) / "prefs.json"), \
+                patch("audio_tower.qtui.dialogs.notice"):
             app = controller.RecorderApp(root, FakeAudio())
             desk = app.console
             QApplication.processEvents()

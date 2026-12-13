@@ -7,8 +7,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from speaking_recorder.core.devices import monitor_input, output_choices
-from speaking_recorder.core.monitor import Monitor, mix
+from functools import partial
+
+from audio_tower import tune as dsp
+from audio_tower.core.monitor import Monitor as AudioMonitor
+from audio_tower.core.monitor import mix
+from audio_tower.platforms.windows import devices
+from audio_tower.platforms.windows.console import capture
+from audio_tower.platforms.windows.devices import monitor_input, output_choices
+
+Monitor = partial(AudioMonitor, devices=devices, dsp=dsp, capture=capture)
 
 
 def device(name, host, inputs=0, outputs=0, rate=44100):
@@ -112,7 +120,7 @@ class MonitoringTests(unittest.TestCase):
         audio = DuplexAudio()
         monitor = Monitor(audio)
         monitor.autotune = 1
-        with patch("speaking_recorder.tune.AutoTune", side_effect=OSError("rate rejected")):
+        with patch("audio_tower.tune.AutoTune", side_effect=OSError("rate rejected")):
             with self.assertRaises(OSError):
                 monitor.start(0, 3)
         _, stream = audio.opened[-1]
@@ -124,7 +132,7 @@ class MonitoringTests(unittest.TestCase):
 
         monitor = Monitor(DuplexAudio())
         monitor.start(0, 3)
-        with patch("speaking_recorder.tune.AutoTune", side_effect=OSError("rate rejected")):
+        with patch("audio_tower.tune.AutoTune", side_effect=OSError("rate rejected")):
             with self.assertRaises(OSError):
                 monitor.set_autotune(2, (9, True))
         self.assertEqual(monitor.autotune, 0)
@@ -143,7 +151,7 @@ class MonitoringTests(unittest.TestCase):
         monitor = Monitor(audio)
         monitor.start(0, 3)
         _, stream = audio.opened[-1]
-        with patch("speaking_recorder.tune.AutoTune", return_value=quieter):
+        with patch("audio_tower.tune.AutoTune", return_value=quieter):
             monitor.set_autotune(1, version=3)
         monitor.gain = 0.5
         out = stream.feed(struct.pack("<2h", 32000, -100))
@@ -208,7 +216,7 @@ class MonitoringTests(unittest.TestCase):
     def test_portaudio_self_listening_is_dry(self):
         from unittest.mock import patch
 
-        from speaking_recorder import tune
+        from audio_tower import tune
 
         made = []
 
@@ -263,6 +271,9 @@ class FakeNative:
 
     def key(self):
         return 0
+
+    def output_rms(self):
+        return 0.1
 
     def peak(self):
         return 0.5
@@ -393,7 +404,7 @@ class NativeMonitorPathTests(unittest.TestCase):
 
         monitor = Monitor(DuplexAudio(), FakeNative(fail=True))
         monitor.start(0, 3)
-        with patch("speaking_recorder.tune.AutoTune") as tuner:
+        with patch("audio_tower.tune.AutoTune") as tuner:
             monitor.set_autotune(2, (9, True), 3)
             # A fresh mode3 tuner here restarts its AutoLevel: start it at the target level.
             tuner.assert_called_once_with(monitor.rate, 2, (9, True), version=3, level_hint=-18.0,
@@ -413,12 +424,12 @@ class NativeMonitorPathTests(unittest.TestCase):
         """VER3 = mode3 (engine 2, presets inside the DLL); VER2 still sends its Classic preset."""
         from unittest.mock import patch
 
-        from speaking_recorder import tune
-        from speaking_recorder.tune import native as binding
+        from audio_tower.platforms.windows.native import NativeMonitor
+        from audio_tower.tune import native as binding
 
         lib = _RecordingLib()
         with patch.object(binding, "_load", return_value=lib):
-            native = tune.NativeMonitor()
+            native = NativeMonitor()
         monitor = Monitor(DuplexAudio(), native)
         monitor.start(0, 3)
         self.assertTrue(monitor.using_native)
@@ -430,6 +441,14 @@ class NativeMonitorPathTests(unittest.TestCase):
         self.assertEqual([c[0] for c in lib.calls],
                          ["ta_monitor_set_engine", "ta_monitor_set_classic", "ta_monitor_set_tune"])
         self.assertEqual(lib.calls[0], ("ta_monitor_set_engine", 1))
+        lib.calls.clear()
+        monitor.set_autotune(1, (9, False), binding.GRIP, mix=True)
+        self.assertEqual(lib.calls, [("ta_monitor_set_engine", 3), ("ta_monitor_set_mix", 1),
+                                     ("ta_monitor_set_tune", 1, 9, 0)])
+        lib.calls.clear()
+        monitor.set_autotune(1, (2, True), binding.GLIDE, mix=True)
+        self.assertEqual(lib.calls[0], ("ta_monitor_set_engine", 4))
+        self.assertEqual(lib.calls[-1], ("ta_monitor_set_tune", 1, 2, 1))
         monitor.stop()
 
     def test_falls_back_to_portaudio_when_native_fails(self):

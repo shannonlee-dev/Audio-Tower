@@ -1,6 +1,9 @@
+import sys
 import unittest
+from contextlib import nullcontext
+from unittest.mock import MagicMock, patch
 
-from speaking_recorder.core.gamebar import preview
+from audio_tower.core.gamebar import preview
 
 
 class GameBarTests(unittest.TestCase):
@@ -92,7 +95,7 @@ def _desk(calls, live=True):
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
 class QtGameBarPage(QtPage):
     def test_selected_virtual_output_is_not_a_live_send(self):
-        from speaking_recorder.qtui.gamebar import GameBar
+        from audio_tower.qtui.gamebar import GameBar
 
         desk = _desk([])
         desk.app.monitor.open_outputs = ()
@@ -113,7 +116,8 @@ class QtGameBarPage(QtPage):
         self.assertEqual(bar.voice.property("on"), "false")
 
     def test_page_predicts_and_switches_the_voice(self):
-        from speaking_recorder.qtui.gamebar import GameBar, saved_settings
+        from audio_tower.platforms.windows.console import saved_settings
+        from audio_tower.qtui.gamebar import GameBar
 
         calls = []
         bar = GameBar(_desk(calls))
@@ -130,7 +134,8 @@ class QtGameBarPage(QtPage):
         bar.mode.current(2)
         bar.update()
         self.assertFalse(bar.mic.isEnabled())
-        self.assertEqual(len(saved_settings()), 2)
+        with patch.dict(sys.modules, {"winreg": MagicMock()}) if sys.platform != "win32" else nullcontext():
+            self.assertEqual(len(saved_settings()), 2)
         bar.frame.deleteLater()
 
 
@@ -139,8 +144,8 @@ class QtAppMixerPage(QtPage):
     def test_rows_follow_host_state_and_send_changes(self):
         from types import SimpleNamespace
 
-        from speaking_recorder.booster import Controls
-        from speaking_recorder.qtui.app_mixer import AppMixer
+        from audio_tower.platforms.windows.booster import Controls
+        from audio_tower.qtui.app_mixer import AppMixer
 
         controls = Controls()
         controls.boost("chrome", 150)

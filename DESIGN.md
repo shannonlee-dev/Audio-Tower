@@ -17,7 +17,6 @@ colors:
   chrome-blue: "#2f7de1"
   virtual-orange: "#ef7c1c"
   listen-violet: "#a27bd8"
-  tune-max-magenta: "#e6186c"
   signal-red: "#e5484d"
   attention-amber: "#f2b33d"
 typography:
@@ -74,10 +73,6 @@ components:
     backgroundColor: "{colors.hover}"
   pill-on-voice:
     backgroundColor: "{colors.voice-green}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.pill}"
-  pill-on-max:
-    backgroundColor: "{colors.tune-max-magenta}"
     textColor: "{colors.ink}"
     rounded: "{rounded.pill}"
   pill-on-paper:
@@ -144,7 +139,7 @@ Audio Tower draws the PC's sound as a metro map at night. Every source runs its 
 
 The ground is a near-black night map (not pure black), panels lift one tonal step, and text is warm paper. Colour is spent only on running service: a running line is solid in its colour, a stopped one is greyed with a dashed centre and the words "운행 중지". Shape and words always travel with colour, because the owner glances at this beside a full-screen game in a dark room. The system refuses the category default of channel cards with vertical faders and one neon accent; levels are thin meters under station names and horizontal sliders tinted by line.
 
-The source of truth is `speaking_recorder/qtui/theme.py` (palette, fonts, one app-wide Qt stylesheet); the map grammar lives in `metro.py` and is bound by `docs/architecture.md` "소리 지도 규칙".
+The source of truth is `audio_tower/qtui/theme.py` (palette, fonts, one app-wide Qt stylesheet); the map grammar lives in `metro.py` and is bound by `docs/architecture.md` "소리 지도 규칙".
 
 **Key Characteristics:**
 - Fixed line roles: voice green, Chrome and other apps blue, virtual mic orange, final listen violet.
@@ -156,14 +151,13 @@ The source of truth is `speaking_recorder/qtui/theme.py` (palette, fonts, one ap
 
 ## Colors
 
-A night ground with four fixed line colours plus a tune-MAX magenta, a red for recording and clipping, and an amber for "check this"; everything else is greys.
+A night ground with four fixed line colours, a red for recording and clipping, and an amber for "check this"; everything else is greys.
 
 ### Primary (the lines)
 - **Voice Green** (#3cb44a): the voice line (Seoul line 2): mic to tuner to my device and to the virtual mic; tune ON; checked switches; slider focus ring; text selection; in-tune pitch.
 - **Chrome Blue** (#2f7de1): Chrome and other apps, the Windows hub and its branches to devices; app-mixer sliders; the MR badge and MR track in the mix window.
 - **Virtual Orange** (#ef7c1c): the virtual mic (VB-CABLE) line and the apps that opened it.
 - **Listen Violet** (#a27bd8): final listen (CABLE Output back to my device) only; drawn only while it runs.
-- **Tune-MAX Magenta** (#e6186c): the tune at MAX: the lit tune-line pill, the tune badge on the record ring, the pitch target and the pitch lane highlight.
 
 ### Secondary (signals)
 - **Signal Red** (#e5484d): recording (the record ring), clipping meters above 0.9, errors, a muted virtual mic, the 녹음 중지 label, danger pills.
@@ -182,7 +176,7 @@ A night ground with four fixed line colours plus a tune-MAX magenta, a red for r
 - **Ink** (#101214): text and marks on every coloured fill, including direction chevrons inside lines.
 
 ### Named Rules
-**The Fixed Line Rule.** A line colour names one service everywhere: map, badges, sliders, pills, meters, legend. Violet is final listen and nothing else; tune ON is voice green, tune MAX is magenta, never violet.
+**The Fixed Line Rule.** A line colour names one service everywhere: map, badges, sliders, pills, meters, legend. Violet is final listen and nothing else; active presets use voice green.
 
 **The Ink On Colour Rule.** Every coloured fill carries dark ink (#101214), never white; white on these hues falls under 4.5:1.
 
@@ -233,7 +227,7 @@ Flat. Depth comes from three tonal steps (ground #16181c, panel #1e2126, raised 
 ### Pills
 The one button shape. 34px high, 17px radius, 0 16px padding, 600 weight, raised fill, paper text.
 - **Hover:** hover fill. **Pressed:** hover mixed 12% toward paper. **Focus (keyboard only):** 1px paper border; mouse clicks leave no ring.
-- **On:** filled in its role colour (voice, chrome, virtual, listen, max, record, paper) with ink text; hovering an on pill adds a 1px paper border.
+- **On:** filled in its role colour (voice, chrome, virtual, listen, record, paper) with ink text; hovering an on pill adds a 1px paper border.
 - **Picked:** a chosen but idle destination: 1px border and text in its line colour, raised fill (e.g. 내 출력 장치 when not sending).
 - **Danger:** red text; on, red fill with ink.
 - **Disabled:** transparent with a 1px hairline outline and faint text, so it still reads as a pill.
@@ -255,7 +249,7 @@ Stations and segments as described in the map rules below. Running segments show
 Filled circles in the line colour with an ink letter (22px in the legend and dock, 24 to 32px elsewhere). A suspended badge is a grey dashed ring with quiet text. The 노선 legend lists the lines the map draws with their running state.
 
 ### Studio: record ring and tune lines
-The record station is a large double ring on the voice line: paper when ready, red while recording, with the tabular clock inside and "탭해서 녹음 / 탭해서 멈추기" below. The tune that feeds it rides on the voice line as a round badge at the ring's edge (green ON, magenta MAX). Tune lines (VER1, VER2, VER3, SELF) are 46px pills with a ring badge and an OFF / ON / MAX state; lit, they fill voice green (ON) or magenta (MAX) with ink.
+The record station is a large double ring on the voice line: paper when ready, red while recording, with the tabular clock inside and "탭해서 녹음 / 탭해서 멈추기" below. The active preset rides on the voice line as a green numbered badge. Each 46px pill shows its version above its name and ON or OFF at the right. Snap, Silk, Echo, Pure and Grip describe how a note lands, connects, repeats, retains its pitch or holds steady. On narrow buttons the number ring gives way to the version name and state. Only one pill can be green at a time.
 
 ### Takes timetable and mix window
 Takes are grouped by date as 46px rows with tabular number, time and duration, MR and tune badges, and quiet pill actions (재생, 믹스) plus a remove mark. The mix window (믹스) shows voice and MR waveforms in their line colours on panel wells, round 30px M/S toggles, line-tinted volume sliders and a sync slider.
@@ -269,7 +263,7 @@ Sheets on the panel colour (padding 28/24/28/22): a 36×4px rule in the tone's c
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep line roles fixed: voice #3cb44a, Chrome and apps #2f7de1, virtual mic #ef7c1c, final listen #a27bd8, tune MAX #e6186c.
+- **Do** keep line roles fixed: voice #3cb44a, Chrome and apps #2f7de1, virtual mic #ef7c1c, final listen #a27bd8.
 - **Do** fill an active station with the arriving line's colour; draw a waiting station hollow on a grey dashed "운행 중지" line; draw a detached station grey with a slash.
 - **Do** put an ink direction chevron on running lines and cut a casing gap where lines cross.
 - **Do** draw the final listen line only while it runs.
@@ -280,7 +274,7 @@ Sheets on the panel colour (padding 28/24/28/22): a 36×4px rule in the tone's c
 - **Do** elide long device names in the middle.
 
 ### Don't:
-- **Don't** use violet for anything but final listen; tune ON is green and tune MAX is magenta.
+- **Don't** use violet for anything but final listen; active presets use voice green.
 - **Don't** add shadows; separate with tone, hairlines and casing gaps.
 - **Don't** draw a path, level or state the system did not report.
 - **Don't** use channel cards with vertical faders or a single neon accent.

@@ -10,7 +10,7 @@ Delivered as a native Windows desktop app (one EXE, desktop shortcut), not a web
 
 ## Stack
 
-PySide6 (Qt) for the interface, replacing Tkinter (decided by the owner for this redesign). The Python audio core stays: `speaking_recorder/core`, `tune` (ta_tune.dll from vocal-tune-engine), `endpoints.py` (Core Audio via ctypes), `booster.py` (VolumeBooster.ConsoleHost), `chrome.py`, `windows.py`. Built with PyInstaller through `build.bat`, which runs the test suite, installs to `%LOCALAPPDATA%\Programs\AudioTower` and refreshes the desktop shortcut.
+PySide6 (Qt) for the interface, replacing Tkinter (decided by the owner for this redesign). The Python audio core stays: `audio_tower/core`, `tune` (ta_tune.dll from vocal-tune-engine), `endpoints.py` (Core Audio via ctypes), `booster.py` (VolumeBooster.ConsoleHost), `chrome.py`, `windows.py`. Built with PyInstaller through `build.bat`, which runs the test suite, installs to `%LOCALAPPDATA%\Programs\AudioTower` and refreshes the desktop shortcut.
 
 ## Users
 
@@ -41,7 +41,7 @@ Not a mixer full of faders, and not a generic routing matrix: a live signal map 
 
 ## Capabilities and Constraints
 
-- Views: 소리 지도 (home), 앱별 믹서, 녹화 소리 (Xbox Game Bar helper: which sounds a recording carries), 녹음실 (studio: tune versions VER1/VER2/VER3/SELF with ON → MAX → OFF, mix, beat key, takes, MR mix window with sync and export).
+- Views: 소리 지도 (home), 앱별 믹서, 녹화 소리 (Xbox Game Bar helper: which sounds a recording carries), 녹음실 (studio: tune versions VER1 Snap, VER3 Echo, VER4 Pure, VER5 Grip and VER7 Glide with ON/OFF, mix, beat key, takes, MR mix window with sync and export).
 - Map rules (docs/architecture.md "소리 지도 규칙"): draw real paths only; every sounding output is an active node; edges switch their own connection; Windows always sends to exactly one default output and the app says so instead of pretending otherwise.
 - Levels: dBFS readouts (3 s RMS), final input target about -20 dBFS.
 - The app starts with every output off; nothing sends on its own.

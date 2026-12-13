@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from speaking_recorder.core import mix as mixing
-from speaking_recorder.core.mix import LATENCY_MS, RATE, Mix, MixSettings, Player
-from speaking_recorder.core.takes import backing_track, read_mix_record, write_mix_record
+from audio_tower.core import mix as mixing
+from audio_tower.core.mix import LATENCY_MS, RATE, Mix, MixSettings, Player
+from audio_tower.core.takes import backing_track, read_mix_record, write_mix_record
 
 
 def write_wav(path, value, frames, channels=1, rate=RATE):

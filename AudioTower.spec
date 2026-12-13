@@ -8,7 +8,7 @@ datas = [('assets/audio-tower.ico', 'assets'), ('assets/fonts/*.otf', 'assets/fo
          ('assets/icons/*.svg', 'assets/icons'), ('LICENSE', '.'),
          ('THIRD_PARTY_NOTICES.md', '.'), ('licenses', 'licenses')]
 # Tune DSP and low-latency monitor (vocal-tune-engine, see docs/architecture.md).
-binaries = [('speaking_recorder/tune/ta_tune.dll', 'tune')]
+binaries = [('audio_tower/tune/ta_tune.dll', 'tune')]
 host = Path(os.environ["VOLUME_BOOSTER_ROOT"]) / "publish/console/VolumeBooster.ConsoleHost.exe"
 datas.append((str(host), 'audio'))
 hiddenimports = ['_cffi_backend']
@@ -17,7 +17,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['speaking_recorder/__main__.py'],
+    ['audio_tower/__main__.py'],
     pathex=[SPECPATH],
     binaries=binaries,
     datas=datas,

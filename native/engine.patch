@@ -1,0 +1,257 @@
+--- a/dsp/classic_tune.h
++++ b/dsp/classic_tune.h
+@@ -204,7 +204,9 @@
+     static float sane(float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; }
+     double smoothing(double tauSeconds) const { return tauSeconds > 0 ? std::exp(-1.0 / (tauSeconds * rate_)) : 0.0; }
+ 
+-    float tick(float x) {
++public:
++    // Feed the pitch detector and scale selector without running Classic synthesis.
++    bool observe(float x) {
+         // Analysis copy: DC/rumble high-pass, then the anti-alias low-pass of the decimation.
+         const double h = static_cast<double>(x) - hpX_ + hpR_ * hpY_;
+         hpX_ = x;
+@@ -224,6 +226,12 @@
+             analyze();
+         }
+ 
++        return voiced_ && missed_ == 0;
++    }
++
++private:
++    float tick(float x) {
++        observe(x);
+         // Retune smoothing (log pitch ratio), frozen during the voicing hold, or the ramp
+         // back to ratio 1.
+         if (voiced_ && missed_ == 0) {
+--- a/dsp/engine_switch.h
++++ b/dsp/engine_switch.h
+@@ -20,6 +20,7 @@
+ #include <vector>
+ 
+ #include "dsp/classic_tune.h"
++#include "dsp/grip_tune.h"
+ #include "dsp/hard_tune.h"
+ #include "dsp/vocal_chain.h"
+ 
+@@ -31,6 +32,7 @@
+     EngineSwitch(HardTune& hard, ClassicTune& classic, double rate, std::size_t maxFrames)
+         : hard_(hard),
+           classic_(classic),
++          grip_{GripTune(rate, 3), GripTune(rate, 4), GripTune(rate, 5)},
+           fadeLen_(std::max<std::int64_t>(1, std::lround(rate * 0.005))),
+           pos_(fadeLen_),
+           fade_(std::max<std::size_t>(1, maxFrames), 0.0f) {}
+@@ -40,13 +42,15 @@
+         chain_ = &chain;
+     }
+ 
++    auto& voices() { return grip_; }
+     int engine() const { return engine_; }
+ 
+-    // 0 = HardTune, 1 = ClassicTune, 2 = VocalChain (if given); other values and the
++    // 0 = HardTune, 1 = ClassicTune, 2 = VocalChain, 3..5 = Grip family (if given); other values and the
+     // current engine are ignored.
+     void select(int engine) {
+-        if (engine < 0 || engine > (chain_ ? 2 : 1) || engine == engine_) return;
+-        if (engine == 2) chain_->resetKeepLevel();
++        if (engine < 0 || engine > (chain_ ? 5 : 1) || engine == engine_) return;
++        if (engine >= 3) grip_[engine-3].reset();
++        else if (engine == 2) chain_->resetKeepLevel();
+         else if (engine == 1) classic_.reset();
+         else hard_.reset();
+         from_ = engine_;
+@@ -82,24 +86,29 @@
+     }
+ 
+     std::int64_t latency() const {
++        if (engine_ >= 3) return grip_[engine_-3].latency();
+         return engine_ == 2 ? chain_->latency() : engine_ == 1 ? classic_.latency() : hard_.latency();
+     }
+     int keyTonic() const {
++        if (engine_ >= 3) return grip_[engine_-3].keyTonic();
+         return engine_ == 2 ? chain_->keyTonic() : engine_ == 1 ? classic_.keyTonic() : hard_.keyTonic();
+     }
+     const TuneState& state() const {
++        if (engine_ >= 3) return grip_[engine_-3].state();
+         return engine_ == 2 ? chain_->state() : engine_ == 1 ? classic_.state() : hard_.state();
+     }
+ 
+ private:
+     void run(int engine, const float* x, float* y, std::size_t n) {
+-        if (engine == 2) chain_->process(x, y, n);
++        if (engine >= 3) grip_[engine-3].process(x, y, n);
++        else if (engine == 2) chain_->process(x, y, n);
+         else if (engine == 1) classic_.process(x, y, n);
+         else hard_.process(x, y, n);
+     }
+ 
+     HardTune& hard_;
+     ClassicTune& classic_;
++    std::array<GripTune, 3> grip_;
+     VocalChain* chain_ = nullptr;
+     int engine_ = 0, from_ = 0;
+     std::int64_t fadeLen_, pos_;
+--- a/api/ta_tune.cpp
++++ b/api/ta_tune.cpp
+@@ -5,12 +5,14 @@
+ #include <new>
+ 
+ #include "dsp/classic_tune.h"
++#include "dsp/grip_tune.h"
+ #include "dsp/hard_tune.h"
+ #include "dsp/vocal_chain.h"
+ 
+ struct ta_tuner {
+-    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
++    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), grip(rate), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
+     ta::HardTune tune;       // engine 0 (VER1)
++    ta::GripTune grip;
+     ta::ClassicTune classic;  // engine 1
+     ta::VocalChain chain;     // engine 2 (mode3), level 1 = ON by default
+     ta::VocalChain mix;       // mode3's chain without its tuner, after engines 0/1 (version 11)
+@@ -38,7 +40,8 @@
+         runEngine(x, y, n);
+     }
+     void runEngine(const float* x, float* y, std::size_t n) {
+-        if (engine == 2) chain.process(x, y, n);
++        if (engine >= 3) grip.process(x, y, n);
++        else if (engine == 2) chain.process(x, y, n);
+         else if (engine == 1) classic.process(x, y, n);
+         else tune.process(x, y, n);
+         if (mixing()) mix.process(y, y, n);
+@@ -46,13 +49,14 @@
+     // A tuning mode3 chain already is the mix.
+-    bool mixing() const { return mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
++    bool mixing() const { return engine != ta::Clean && mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
+     const ta::TuneState& state() const {
++        if (engine >= 3) return grip.state();
+         return engine == 2 ? chain.state() : engine == 1 ? classic.state() : tune.state();
+     }
+     std::int64_t latency() const {
+-        return (engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
++        return (engine >= 3 ? grip.latency() : engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
+                (mixing() ? mix.latency() : 0);
+     }
+-    int keyTonic() const { return engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
++    int keyTonic() const { return engine >= 3 ? grip.keyTonic() : engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
+ };
+ 
+ namespace {
+@@ -70,7 +74,7 @@
+ 
+ extern "C" {
+ 
+-int ta_version(void) { return 13; }
++int ta_version(void) { return 19; }
+ 
+ ta_tuner* ta_create(double sample_rate) {
+     if (!(sample_rate >= 8000 && sample_rate <= 192000)) return nullptr;
+@@ -87,6 +91,7 @@
+     if (!t) return;
+     t->tune.reset();
+     t->classic.reset();
++    t->grip.reset();
+     t->chain.reset();
+     t->mix.reset();
+     t->gate.reset();
+@@ -97,6 +102,7 @@
+     if (!t) return;
+     t->tune.setOutOfKey(on != 0);
+     t->classic.setOutOfKey(on != 0);
++    t->grip.setOutOfKey(on != 0);
+     t->chain.setOutOfKey(on != 0);
+ }
+ 
+@@ -104,15 +110,17 @@
+     if (!t) return;
+     t->tune.setKey(tonic, minor != 0);
+     t->classic.setKey(tonic, minor != 0);
++    t->grip.setKey(tonic, minor != 0);
+     t->chain.setKey(tonic, minor != 0);
+ }
+ int32_t ta_key(const ta_tuner* t) { return t ? t->keyTonic() : -1; }
+ 
+ void ta_set_engine(ta_tuner* t, int32_t engine) {
+-    if (!t || engine < 0 || engine > 2 || engine == t->engine) return;
++    if (!t || engine < 0 || engine > 5 || engine == t->engine) return;
+     t->engine = engine;
+     t->gate.reset();
+-    if (engine == 2) t->chain.reset();
++    if (engine >= 3) t->grip.select(engine);
++    else if (engine == 2) t->chain.reset();
+     else if (engine == 1) t->classic.reset();
+     else t->tune.reset();
+ }
+@@ -239,6 +247,6 @@
+     cfg.mode = exclusive_input ? ta::win::Mode::Exclusive : ta::win::Mode::Shared;
+     cfg.separateOutputMode = true;
+-    cfg.outputMode = ta::win::Mode::Shared;
++    cfg.outputMode = ta::win::Mode::SharedLowLatency;
+     cfg.gain = mirror_name ? 0.0f : 1.0f;  // configure tuning before unmuting both outputs
+     cfg.tuner = true;
+     auto engine = std::make_unique<ta::win::Engine>();
+@@ -283,7 +291,7 @@
+ 
+ void ta_monitor_set_engine(int32_t engine) {
+     std::lock_guard<std::mutex> lock(g_lock);
+-    if (g_engine && engine >= 0 && engine <= 2) g_engine->setEngine(engine);
++    if (g_engine && engine >= 0 && engine <= 5) g_engine->setEngine(engine);
+ }
+ 
+ void ta_monitor_set_gate(int32_t on) {
+--- a/platform/windows/wasapi_engine.cpp
++++ b/platform/windows/wasapi_engine.cpp
+@@ -636,7 +636,7 @@
+                 const UINT32 n = std::min<UINT32>(kSliceFrames, frames - off);
+                 if (off) drainCapture();
+                 float* v = monoOut.data() + off;
+-                if (gate) {
++                if (gate && on) {
+                     for (UINT32 i = 0; i < n; ++i) {
+                         const float x = v[i];
+                         gate->tick(x);
+@@ -694,16 +694,18 @@
+         tuner->setStrength(level == 2 ? 1.0f : 0.0f);
+         tuner->setKey(tonic, minor);
+         classic->setKey(tonic, minor);
++        for (auto& voice : engines->voices()) voice.setKey(tonic, minor);
+         chain->setLevel(level);  // 0 = off, 1 = ON, 2 = MAX (parameters only)
+         chain->setKey(tonic, minor);
+         const bool loose = tuneLoose.load(std::memory_order_relaxed) != 0;
+         tuner->setOutOfKey(loose);
+         classic->setOutOfKey(loose);
++        for (auto& voice : engines->voices()) voice.setOutOfKey(loose);
+         chain->setOutOfKey(loose);
+         const int engine = tuneEngine.load(std::memory_order_relaxed);
+         engines->select(engine);
+         const int mix = tuneMix.load(std::memory_order_relaxed);
+-        const int mixing = mix > 0 && !(engine == 2 && level > 0) ? mix : 0;
++        const int mixing = engine != ta::Clean && mix > 0 && !(engine == 2 && level > 0) ? mix : 0;
+         if (mixing && !mixNow.load(std::memory_order_relaxed)) mixChain->resetKeepLevel();
+         if (mixing) mixChain->setLevel(mixing);
+         mixNow.store(mixing, std::memory_order_relaxed);
+@@ -879,7 +881,7 @@
+ 
+ void Engine::setEngine(int engine) {
+     auto& m = *impl_;
+-    m.tuneEngine.store(engine == 1 || engine == 2 ? engine : 0, std::memory_order_relaxed);
++    m.tuneEngine.store(engine >= 1 && engine <= 5 ? engine : 0, std::memory_order_relaxed);
+     m.tuneVersion.fetch_add(1, std::memory_order_release);
+ }
+ 
+@@ -894,4 +896,4 @@
+ std::int64_t Engine::denoiserLatencyFrames() const {
+-    return impl_->denoiser ? static_cast<std::int64_t>(impl_->denoiser->latency()) : 0;
++    return impl_->gateOn.load() && impl_->denoiser ? static_cast<std::int64_t>(impl_->denoiser->latency()) : 0;
+ }
+ 
+@@ -899,7 +901,7 @@
+     const auto& m = *impl_;
+     if (!m.tuner) return 0;
+     const int engine = m.tuneEngine.load(std::memory_order_relaxed);
+-    return (engine == 2 ? m.chain->latency() : engine == 1 ? m.classic->latency() : m.tuner->latency()) +
++    return (engine >= 3 ? m.engines->voices()[engine-3].latency() : engine == 2 ? m.chain->latency() : engine == 1 ? m.classic->latency() : m.tuner->latency()) +
+            (m.mixNow.load(std::memory_order_relaxed) ? m.mixChain->latency() : 0);
+ }
+ void Engine::pitch(float& detectedHz, float& targetHz, float& confidence) const {

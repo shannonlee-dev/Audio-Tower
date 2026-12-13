@@ -13,10 +13,9 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-from speaking_recorder.config import load_settings, save_settings
-from speaking_recorder.core.devices import microphone_choices
-from speaking_recorder.core.recorder import Recorder
-from speaking_recorder.core.wav import WaveSink, reserve_recording
+from audio_tower.config import load_settings, save_settings
+from audio_tower.core.recorder import Recorder
+from audio_tower.core.wav import WaveSink, reserve_recording
 
 
 class FakeAudio:
@@ -122,7 +121,7 @@ class RecorderTests(unittest.TestCase):
                 return super().get(block, timeout)
 
         recorder = Recorder(FakeAudio(chunks=[]))
-        with patch("speaking_recorder.core.recorder.queue.Queue", Blocks):
+        with patch("audio_tower.core.recorder.queue.Queue", Blocks):
             recorder.start(self.root, 0)
             self.wait_event(recorder, "started")
             self.assertTrue(waiting.wait(2))
@@ -184,6 +183,7 @@ class RecorderTests(unittest.TestCase):
                     {"name": "연결 안 된 마이크", "hostapi": 2, "max_input_channels": 2},
                 ]
 
+        from audio_tower.platforms.windows.devices import microphone_choices
         choices, default = microphone_choices(DeviceList())
         self.assertEqual(default, 0)
         self.assertEqual(choices, [(0, "USB 마이크 (기본)"), (1, "JBL Tour Pro 3 마이크")])
@@ -381,7 +381,7 @@ class BackingTrackTests(unittest.TestCase):
         return started, self.finish(recorder)
 
     def test_mr_is_saved_beside_the_take_with_where_the_voice_starts(self):
-        from speaking_recorder.core.takes import backing_track, read_mix_record
+        from audio_tower.core.takes import backing_track, read_mix_record
 
         backing = FakeBacking()
         started, result = self.record(backing)
@@ -423,8 +423,8 @@ class BackingTrackTests(unittest.TestCase):
         the voice; silence the DLL put in for lost frames is noted in the mix record."""
         from test_monitor import FakeNative
 
-        from speaking_recorder.core.takes import read_mix_record
-        from speaking_recorder.tune import NativeCaptureAudio
+        from audio_tower.core.takes import read_mix_record
+        from audio_tower.platforms.windows.native import NativeCaptureAudio
 
         native = FakeNative()
         native.running = True

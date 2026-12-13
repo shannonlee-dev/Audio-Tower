@@ -8,3 +8,6 @@ dist/
 *.spec
 *.wav
 !AudioTower.spec
+
+!AudioTower-mac.spec
+/audio_tower/tune/libta_tune.dylib

@@ -5,7 +5,7 @@ Audio Tower의 자체 코드는 루트 `LICENSE`의 MIT 조건으로 제공합�
 
 | 구성 요소 | 고지 원문 |
 |---|---|
-| NAudio.Core / NAudio.Wasapi 2.2.1 (Volume Booster) | `licenses/NAudio.txt` (MIT) |
+| NAudio.Core / NAudio.Wasapi 2.4.0 (Volume Booster) | `licenses/NAudio.txt` (MIT) |
 | sounddevice 0.5.3 | `licenses/sounddevice.txt` (MIT) |
 | PortAudio (ASIO 미포함 DLL) | `licenses/PortAudio.txt` (MIT) |
 | CFFI 2.1.1 | `licenses/cffi.txt` (MIT No Attribution) |

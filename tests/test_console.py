@@ -1,14 +1,106 @@
+import importlib.util
 import struct
 import sys
 import unittest
 from unittest.mock import Mock
 
-from speaking_recorder.core.stereo import StereoSend, cable_output
+from audio_tower.platforms.windows.stereo import StereoSend, cable_output
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 required")
+class DirectMonitorTests(unittest.TestCase):
+    def test_output_meter_rejects_old_reading_after_endpoint_replacement(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from audio_tower.core.routes import Output
+        from audio_tower.qtui.console import Console
+
+        desk = Mock(node_devices={}, voice_home="")
+        desk.app = Mock(clip_until=0, outputs=[(1, "Phones")], state="idle", autotune_on=False)
+        desk.view.local_index = 0
+        desk.view.mic.get.return_value = ""
+        desk.diagram.active = set()
+        row = SimpleNamespace(name="Phones", key="first", capture=False)
+        desk.endpoints.items = {"first": row}
+        desk.host.state = {"targets": ("first", None), "Local": -21.5}
+        live = SimpleNamespace(preview="", local="Phones", voice=False, chrome=False, mirror="")
+        snapshot = Mock(live=live, cable=None, sink=None, available=False,
+                        devices={"Phones": Output("Phones", "Phones", "이어폰")})
+        with patch("audio_tower.qtui.console.set_on"), patch("audio_tower.qtui.console.polish_tone"):
+            Console._render_map(desk, snapshot, [])
+            self.assertEqual(desk.diagram.draw.call_args.kwargs["local_db"], -21.5)
+            row.key = "replacement"
+            desk.endpoints.items = {row.key: row}
+            Console._render_map(desk, snapshot, [])
+            self.assertEqual(desk.host.targets, ("replacement", None))
+            self.assertIsNone(desk.diagram.draw.call_args.kwargs["local_db"])
+            desk.endpoints.items.clear()
+            snapshot.devices.clear()
+            Console._render_map(desk, snapshot, [])
+            self.assertEqual(desk.host.targets, (None, None))
+
+    def test_switch_to_default_keeps_virtual_send_and_ignores_disconnection(self):
+        from types import SimpleNamespace
+        from audio_tower.qtui.console import Console
+        app = Mock(state="idle", monitor_on=True, dual=True, mirror_output="",
+                   outputs=[(1, "USB"), (2, "Buds (기본)")])
+        app.is_cable.return_value = False
+        row = SimpleNamespace(name="Buds", default=True, capture=False)
+        desk = SimpleNamespace(app=app, diagram=SimpleNamespace(voice_target="Buds", voice_home="",
+                                                                lanes=["USB", "Buds"]), voice_home="",
+                               endpoints=SimpleNamespace(items={"id": row}),
+                               preview=SimpleNamespace(active=False), render=Mock(), view=Mock())
+        Console.toggle_default_monitor(desk)
+        app.choose_local.assert_called_once_with("Buds (기본)")
+        app.toggle_destination.assert_not_called()
+        desk.stereo = SimpleNamespace(active=False)
+        app.dual = False
+        Console.toggle_default_monitor(desk)
+        app.restart_monitor.assert_called_once_with(mirror=2)
+        app.mirror_output = "Buds"
+        Console.toggle_default_monitor(desk)
+        app.restart_monitor.assert_called_with()
+        app.mirror_output = ""
+        desk.endpoints.items.clear()
+        Console.toggle_default_monitor(desk)
+        app.choose_local.assert_called_once()
+        self.assertEqual(app.restart_monitor.call_count, 2)
+        app.toggle_monitor.assert_not_called()
+
+    def test_switch_to_default_is_undone_by_the_map(self):
+        """A switch (not a second output) remembers the device it left; the lit default line
+        or the dashed line back returns the voice there, and stops a mic the switch started."""
+        from types import SimpleNamespace
+        from audio_tower.qtui.console import Console
+        for mic_was_on in (True, False):
+            app = Mock(state="idle", monitor_on=mic_was_on, dual=True, mirror_output="",
+                       outputs=[(1, "USB (마이크와 같은 장치)"), (2, "Buds (기본)")])
+            app.is_cable.return_value = False
+            row = SimpleNamespace(name="Buds", default=True, capture=False)
+            desk = SimpleNamespace(app=app, diagram=SimpleNamespace(voice_target="Buds", voice_home="",
+                                                                    lanes=["USB", "Buds"]),
+                                   voice_home="", voice_home_undo="",
+                                   endpoints=SimpleNamespace(items={"id": row}),
+                                   preview=SimpleNamespace(active=False), render=Mock(), view=Mock(),
+                                   stereo=SimpleNamespace(active=True), toggle_voice=Mock())
+            desk.return_home = lambda d=desk: Console.return_home(d)
+            Console.toggle_default_monitor(desk)
+            app.choose_local.assert_called_once_with("Buds (기본)")
+            self.assertEqual(desk.voice_home, "USB")
+            self.assertEqual(desk.toggle_voice.call_count, 0 if mic_was_on else 1)
+            # The map now draws the switched layout; the lit default line undoes it.
+            app.monitor_on = True
+            desk.diagram.voice_home = "USB"
+            Console.toggle_default_monitor(desk)
+            app.choose_local.assert_called_with("USB (마이크와 같은 장치)")
+            self.assertEqual(desk.toggle_voice.call_count, 0 if mic_was_on else 2)
+            self.assertEqual(desk.voice_home, "")
+            app.restart_monitor.assert_not_called()
 
 
 class StereoTests(unittest.TestCase):
     def test_preview_copies_both_channels_without_gain_and_rejects_feedback(self):
-        from speaking_recorder.core.stereo import CablePreview
+        from audio_tower.platforms.windows.stereo import CablePreview
         audio = Mock()
         audio.query_hostapis.return_value = [{"name": "Windows WASAPI"}]
         audio.query_devices.return_value = [
@@ -84,7 +176,7 @@ class ConsoleTests(unittest.TestCase):
     def test_missing_playback_endpoint_stops_preview_and_share(self):
         from types import SimpleNamespace
 
-        from speaking_recorder.qtui.console import Console
+        from audio_tower.qtui.console import Console
 
         desk = Mock(closed=False, refresh_at=float("inf"), cable=1)
         desk.preview.active = desk.preview.stream.active = True
@@ -104,10 +196,10 @@ class ConsoleTests(unittest.TestCase):
     def test_device_changes_only_on_apply_and_detached_device_is_rejected(self):
         from unittest.mock import patch
 
-        from speaking_recorder.endpoints import Endpoint
+        from audio_tower.platforms.windows.endpoints import Endpoint
 
         row = Endpoint("USB", False, None, 21)
-        with patch("speaking_recorder.endpoints.call") as call:
+        with patch("audio_tower.platforms.windows.endpoints.call") as call:
             row.apply(43, True)
             self.assertEqual([args.args[1] for args in call.call_args_list], [7, 14])
             self.assertAlmostEqual(call.call_args_list[0].args[2].value, 0.43)
@@ -121,7 +213,7 @@ class ConsoleTests(unittest.TestCase):
     def test_default_endpoint_uses_policy_config_for_console_and_multimedia(self):
         from unittest.mock import patch
 
-        from speaking_recorder import endpoints
+        from audio_tower.platforms.windows import endpoints
 
         with patch.object(endpoints.ole, "CoCreateInstance", return_value=0) as create, \
                 patch.object(endpoints, "call") as call, patch.object(endpoints, "release"):
@@ -135,10 +227,10 @@ class ConsoleTests(unittest.TestCase):
     def test_no_browser_never_falls_back_to_system_capture(self):
         from unittest.mock import patch
 
-        from speaking_recorder.chrome import ChromeCapture
+        from audio_tower.platforms.windows.chrome import ChromeCapture
 
-        with patch("speaking_recorder.chrome.chrome_window", side_effect=OSError("closed")), \
-                patch("speaking_recorder.tune.native._load") as lib:
+        with patch("audio_tower.platforms.windows.chrome.chrome_window", side_effect=OSError("closed")), \
+                patch("audio_tower.tune.native._load") as lib:
             capture = ChromeCapture()
             with self.assertRaises(OSError):
                 capture.start()
@@ -148,7 +240,8 @@ class ConsoleTests(unittest.TestCase):
 
 class BoosterControls(unittest.TestCase):
     def test_gain_is_separate_from_session_and_preserves_other_boosts(self):
-        from speaking_recorder.booster import Controls, db_label
+        from audio_tower.core.meter_text import db_label
+        from audio_tower.platforms.windows.booster import Controls
 
         controls = Controls()
         self.assertIsNone(controls.take()["Settings"])
@@ -171,9 +264,9 @@ class HostPollingTests(unittest.TestCase):
     def test_idle_scan_wait_is_interruptible_by_audio_controls_and_close(self):
         from unittest.mock import patch
 
-        from speaking_recorder.booster import AudioHost
+        from audio_tower.platforms.windows.booster import AudioHost
 
-        with patch("speaking_recorder.booster.threading.Thread"):
+        with patch("audio_tower.platforms.windows.booster.threading.Thread"):
             host = AudioHost()
         host.set_active(False)
         self.assertGreater(host.interval, 1)

@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from speaking_recorder.core.takes import (
+from audio_tower.core.takes import (
     backing_track,
     companions,
     has_backing,

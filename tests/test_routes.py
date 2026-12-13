@@ -1,11 +1,11 @@
 import unittest
 
-from speaking_recorder.core.routes import routes
+from audio_tower.core.routes import routes
 
 
 class RouteTests(unittest.TestCase):
     def test_send_level_distinguishes_missing_silence_and_mix(self):
-        from speaking_recorder.booster import send_level
+        from audio_tower.core.meter_text import send_level
         self.assertEqual(send_level(None, True, False), ("CABLE Output", "측정 대기"))
         self.assertEqual(send_level(-100, True, False), ("CABLE Output", "무음"))
         self.assertEqual(send_level(-32, True, False), ("목소리", "-32.0 dBFS"))
@@ -14,7 +14,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(send_level(-21, False, True), ("Chrome", "-21.0 dBFS"))
 
     def test_send_target_is_about_minus_20_dbfs(self):
-        from speaking_recorder.booster import SEND_TARGET, send_target
+        from audio_tower.core.meter_text import SEND_TARGET, send_target
         self.assertEqual(SEND_TARGET, -20)
         self.assertEqual(send_target(None), ("최종 입력 목표 약 -20 dBFS", ""))
         self.assertEqual(send_target(-100), ("최종 입력 목표 약 -20 dBFS", ""))  # silence: no verdict
@@ -76,7 +76,7 @@ class RouteTests(unittest.TestCase):
             ("Chrome", "Windows", "CABLE Input", "가상 마이크")])
 
     def test_map_uses_live_playback_or_windows_default_after_unplug(self):
-        from speaking_recorder.core.routes import map_output
+        from audio_tower.core.routes import map_output
         usb = "Main Left/Right(2- MiniFuse 1 Start)"
         jack = "헤드폰(Realtek(R) Audio)"
         state = {"Chrome": [dict(Output=jack, Muted=False, Peak=.2)]}
@@ -95,7 +95,7 @@ class RouteTests(unittest.TestCase):
     def test_titles_and_listeners_come_from_windows_properties(self):
         from types import SimpleNamespace as Row
 
-        from speaking_recorder.core.routes import device_title, outputs
+        from audio_tower.core.routes import device_title, outputs
 
         def row(name, description, hardware, form, container="", capture=False, **kw):
             return Row(name=name, description=description, hardware=hardware, form=form,
@@ -120,7 +120,7 @@ class RouteTests(unittest.TestCase):
     def test_mic_finds_its_own_output_by_container(self):
         from types import SimpleNamespace as Row
 
-        from speaking_recorder.core.routes import Output, companion
+        from audio_tower.core.routes import Output, companion
         devices = {n: Output(n, n, "", container=c) for n, c in
                    (("JBL", "C377C227-0000"), ("Fuse", "9e608cc4-0000"), ("Digital", ""))}
         self.assertEqual(companion(Row(container="c377c227-0000"), devices), "JBL")
@@ -128,8 +128,18 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(companion(Row(container="00000000-0000-0000-ffff-ffffffffffff"), devices), "")
         self.assertEqual(companion(None, devices), "")
 
+    def test_default_monitor_matches_current_physical_output(self):
+        from audio_tower.core.routes import default_monitor_target
+        choices = [(3, "USB (마이크와 같은 장치)"), (4, "Buds (기본)"), (5, "CABLE Input")]
+        self.assertEqual(default_monitor_target("Buds", choices), "Buds (기본)")
+        self.assertEqual(default_monitor_target("USB", choices), "USB (마이크와 같은 장치)")
+        self.assertIsNone(default_monitor_target("CABLE Input", choices))
+        self.assertIsNone(default_monitor_target("Gone", choices))
+        fuse = "Main Left/Right(2- MiniFuse 1 Start)"
+        self.assertIsNone(default_monitor_target(fuse, [(2, fuse)]))
+
     def test_second_lane_shows_whatever_else_makes_sound(self):
-        from speaking_recorder.core.routes import Output, second_lane
+        from audio_tower.core.routes import Output, second_lane
         fuse, jbl, lg, cable = "MiniFuse", "JBL", "LG", "CABLE Input"
 
         def devices(sounding=(), default=jbl):
@@ -148,8 +158,11 @@ class RouteTests(unittest.TestCase):
 
 class LiveRouteTests(unittest.TestCase):
     def test_open_outputs_are_never_replaced_with_a_default(self):
-        from speaking_recorder.core.routes import live_routes
+        from audio_tower.core.routes import live_routes
 
+        both = live_routes(("USB", "Buds"), False, "", {"USB", "Buds"}, False)
+        self.assertEqual((both.local, both.mirror, both.voice), ("USB", "Buds", False))
+        self.assertFalse(live_routes(("USB", "Buds"), False, "", {"USB"}, False).mirror)
         live = live_routes(("USB", "CABLE Input"), True, "USB", {"JBL"}, False)
         self.assertFalse(live.local or live.voice or live.chrome or live.preview)
         live = live_routes(("USB", "CABLE Input"), True, "JBL", {"JBL"}, True)
@@ -159,7 +172,7 @@ class LiveRouteTests(unittest.TestCase):
         self.assertEqual(live_routes(("USB",), False, "", {"USB"}, False).local, "USB")
 
     def test_stale_windows_sessions_do_not_revive_detached_devices(self):
-        from speaking_recorder.core.routes import second_lane
+        from audio_tower.core.routes import second_lane
 
         state = {"Chrome": [dict(Output="Removed", Muted=False, Peak=.2)],
                  "Apps": [dict(Key="chrome", IsBoosting=True)]}

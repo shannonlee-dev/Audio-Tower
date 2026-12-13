@@ -6,24 +6,26 @@
 ## 구조
 
 ```text
-speaking_recorder/
-├── __main__.py        진입점(python -m speaking_recorder, EXE 스크립트): DPI, Qt(QApplication·테마), sounddevice 조립
+audio_tower/
+├── __main__.py        진입점(python -m audio_tower, EXE 스크립트): DPI, Qt(QApplication·테마), sounddevice 조립
 ├── config.py          APP_NAME, 녹음 폴더·설정 파일 이름, 설정 읽기·원자적 저장
-├── windows.py         Known Folder, 마이크 권한, DPI, 재생·볼륨, 탐색기, 휴지통
+├── bootstrap.py       실행 환경별 구현 선택
+├── ports.py           장치, 데스크톱, 선택적인 콘솔 서비스 계약
+├── platforms/
+│   ├── windows/       desktop, devices, console, native, endpoints, chrome, stereo, booster
+│   └── macos/         desktop, devices (녹음실 단일 출력)
 ├── core/              GUI·Windows·드라이버 import 금지 (tests/test_architecture.py)
-│   ├── devices.py     마이크 목록, 모니터 입력(같은 마이크의 WASAPI 쌍)·출력 후보
 │   ├── recorder.py    Recorder: 작업 스레드 하나가 스트림과 WAV(+ MR)를 소유, 이벤트 큐로 보고
 │   ├── wav.py         파일명 예약(배타적 생성), PCM 기록, 실패 시 성공한 블록까지 복원
 │   ├── takes.py       테이크 목록, 숨김 .raw(원본·처리 기록)와 .mr(MR·믹스 기록) 위치
 │   ├── pcm.py         16비트 PCM 피크와 audioop 호환 처리
 │   ├── levels.py      최근 3초 RMS
 │   ├── routes.py      활성 출력·세션 판정, 장치별 재생 경로
-│   ├── stereo.py      Chrome 공유와 최종 듣기 스트림
 │   ├── gamebar.py     사용자가 지정한 조건에 따른 녹화 예상
 │   ├── mix.py         믹스(audioop, 32-bit 여유): 목소리를 MR 타임라인에 배치, 재생(Player), 파형, 내보내기
 │   └── monitor.py     라이브 듣기: DLL 엔진 우선, 실패하면 PortAudio duplex 스트림
-├── tune/              튠과 MR 녹음: ta_tune.dll 바인딩
-│   ├── native.py      DLL 로드(C ABI v13), AutoTune(스트림 하나), NativeMonitor, NativeCaptureAudio, LoopbackCapture
+├── tune/              라이브 및 WAV 보정
+│   ├── native.py      공통 DSP 로드(C ABI v19), AutoTune(스트림 하나)
 │   ├── render.py      테이크 오프라인 튠(tune_file, apply_to_take), mode3 레벨 힌트와 잔향 꼬리
 │   ├── notes.py       음 이름, 음정 설명, 비트 키 스케일
 │   └── ta_tune.dll
@@ -48,18 +50,23 @@ scripts/               배포 ZIP 검증, 바로가기·폴더 아이콘 설치
 assets/ licenses/      아이콘, 외부 라이선스 원문
 ```
 
-의존 방향: `qtui → ui.controller → tune, core, config, windows`, `tune → core.takes`, `core.monitor → tune`(함수 안에서 늦게 import). 녹음기는 MR 소스를 인자로 받고, 모니터만 필요할 때 튠 엔진을 불러온다.
+## 플랫폼 경계
+
+`bootstrap.select_platform()`이 실행 환경을 선택한다. 컨트롤러와 화면은 `ports.Platform`으로 전달된 구현을 사용한다. `core`에는 장치 정책과 스트림을 주입한다. 플랫폼 구현을 공통 화면이나 코어에서 직접 불러오면 `tests/test_platforms.py`가 실패한다.
+
+Windows에서만 콘솔 서비스를 전달한다. WASAPI 모니터, 녹음 탭과 루프백은 `platforms/windows/native.py`가 담당한다. macOS에서는 콘솔을 생략하고 녹음실을 연다. PortAudio가 열 수 있는 출력 하나만 사용한다. 가상 장치가 목록에 있다는 사실은 송출 성공을 뜻하지 않는다. 경로 확인에는 `Monitor.open_outputs`를 사용한다.
+
 공용 `utils.py`나 거대한 상수 파일을 만들지 않는다. 상수는 그것을 쓰는 모듈에 둔다.
 
 ## 소리 지도와 믹서
 
-- `endpoints.py`는 Windows Core Audio에서 활성 입출력 장치, 역할, 피크, 음량과 음소거를 읽는다. 장치 객체는 Qt UI 스레드에서만 보관하고 해제한다.
+- `platforms/windows/endpoints.py`는 Windows Core Audio에서 활성 입출력 장치, 역할, 피크, 음량과 음소거를 읽는다. 장치 객체는 Qt UI 스레드에서만 보관하고 해제한다.
 - 장치는 이름을 해석하지 않고 Windows 속성으로 알아본다. 노드 제목은 하드웨어 이름(`PKEY_DeviceInterface_FriendlyName`, 중복 번호 `2- ` 제거)이고, HDMI·S/PDIF처럼 한 칩의 여러 단자는 엔드포인트 설명을 쓴다. 이어폰·스피커·모니터 표시는 `PKEY_AudioEndpoint_FormFactor`로 정하며, 라인 출력은 그 뒤 연결을 알 수 없으므로 "라인 출력"으로만 쓴다. 마이크와 같은 기기의 출력(오디오 인터페이스, 헤드셋)은 `PKEY_Device_ContainerId`가 같은 장치다(`routes.companion`).
 - 기본 출력 선택은 `endpoints.set_default`가 IPolicyConfig(문서화되지 않았지만 Windows 7부터 같은 인터페이스, EarTrumpet·SoundSwitch와 같은 방식)로 eConsole·eMultimedia 역할만 바꾼다. 통신 역할과 CABLE Input은 건드리지 않는다. 사용자가 고를 때만 바꾸고 자동으로 바꾸지 않는다.
 - '내 목소리 듣기'는 내 목소리를 들을 이어폰만 고른다(CABLE 제외). 가상 마이크만 켠 동안에는 기억만 하고, 동시 출력 중이면 엔진을 그 장치로 옮긴다(`choose_local`).
 - 동시 출력은 DLL v13의 `ta_monitor_start_dual`로 한 번 보정한 소리를 로컬 출력과 CABLE Input에 보낸다. 두 번째 장치는 독립 FIFO로 클록을 보정한다.
-- `chrome.py`는 Chrome 창을 소유한 chrome.exe 핸들을 유지한다. DLL v12의 `ta_loopback_start_process`는 지정 PID 트리만 포함하고 0을 거부한다. `core/stereo.py`는 이 소리를 CABLE Input의 별도 공유 스트림에 쓴다. 튠한 목소리와의 합산은 Windows가 한다. 기존 MR용 전체 루프백과 동시에 시작할 수 없다.
-- `booster.py`는 표준 입출력으로 VolumeBooster.ConsoleHost와 로컬 JSON을 교환한다. 음성 데이터는 주고받지 않는다. 유휴 상태에서는 응답 후 2초, 출력 신호·모니터·공유·미리듣기·믹서·증폭 사용 중에는 220ms 뒤에 다시 조회한다. 조작과 종료 요청은 대기를 깨운다. 호스트가 출력별 3초 에너지와 앱별 세션을 읽고 증폭 설정을 적용한다. 부모가 종료되어 입력이 닫히면 부스트 엔진이 우회와 음소거를 복구한다.
+- `platforms/windows/chrome.py`는 Chrome 창을 소유한 chrome.exe 핸들을 유지한다. DLL v12의 `ta_loopback_start_process`는 지정 PID 트리만 포함하고 0을 거부한다. `platforms/windows/stereo.py`는 이 소리를 CABLE Input의 별도 공유 스트림에 쓴다. 튠한 목소리와의 합산은 Windows가 한다. 기존 MR용 전체 루프백과 동시에 시작할 수 없다.
+- `platforms/windows/booster.py`는 표준 입출력으로 VolumeBooster.ConsoleHost와 로컬 JSON을 교환한다. 음성 데이터는 주고받지 않는다. 유휴 상태에서는 응답 후 2초, 출력 신호·모니터·공유·미리듣기·믹서·증폭 사용 중에는 220ms 뒤에 다시 조회한다. 조작과 종료 요청은 대기를 깨운다. 호스트가 출력별 3초 에너지와 앱별 세션을 읽고 증폭 설정을 적용한다. 부모가 종료되어 입력이 닫히면 부스트 엔진이 우회와 음소거를 복구한다.
 - 예전 영어 녹음 화면은 컨트롤러 회귀 테스트에서만 `tests/legacy`로 불러온다. 배포 앱의 진입점은 Audio Tower 하나다.
 
 - `core/routes.py`는 Windows에서 활성인 Chrome 출력과 Audio Tower의 공유 상태를 구분한다. CABLE Output의 활성 입력 세션을 수신 앱으로 표시한다. `core/gamebar.py`는 사용자가 고른 조건을 바탕으로 예측하며 Game Bar를 제어하지 않는다.
@@ -84,7 +91,12 @@ assets/ licenses/      아이콘, 외부 라이선스 원문
 - `NativeMonitor`(DLL의 C++ WASAPI 엔진)가 우선이다. 마이크는 가능하면 독점, 헤드폰은 공유하고, 튠은 엔진의 오디오 스레드에서 돈다. 엔진은 48 kHz 고정이라 입출력 장치 모두 48 kHz여야 한다.
 - 엔진이 마이크를 독점하면 녹음기는 `NativeCaptureAudio`로 같은 샘플을 받는다. 녹음 중 듣기를 끄면 엔진은 음소거만 하고 녹음이 끝난 뒤 멈춘다.
 - 엔진을 못 쓰면 PortAudio 경로로 바뀐다. 이 경로는 녹음과 별도 스트림이고 마이크를 독점하지 않는다.
-- 튠 버튼은 한 번에 하나만 켜진다. ON/MAX가 듣기를 켜고, 엔진이 스스로 멈추면 버튼은 OFF로 돌아간다. SELF는 별도 엔진이 아니라 mode3(VER3) 레벨 0이며 UI 상수 `song.SELF = 0`이다.
+- 노튠은 번호 없이 표시하고 나머지 모드는 버전 번호를 붙인다. [버전 이름](usage.md#튠-버전과-이름의-의미)과 DSP 설정은 `audio_tower/tune/presets.py`의 표를 공유한다. 기존 효과를 그대로 유지하기 위해 스냅은 구 VER1 MAX, 에코는 구 VER3 MAX, 노튠은 VER3 엔진의 보정을 끄고 믹스만 선택할 수 있다. 모든 버튼이 OFF면 모든 처리를 우회한다. 엔진이 멈추면 모든 버튼이 꺼진다.
+- VER5 그립은 `native/grip_tune.h`의 독립 엔진이다. 라이브와 파일에서 같은 경로를 사용한다. 자동일 때만 A Major 음계를 사용하고 녹음을 시작할 때의 키와 믹스를 테이크에 적용한다. 별도의 딜레이 반복 없이 보컬 믹스를 붙인다.
+- **음절 전환** · Classic의 주기 검출과 음계 선택 결과를 읽는다. 입력을 3.5ms 지연시켜 분석 시점과 맞추고, 에너지와 고역 변화로 마찰음과 약한 구간을 구분해 보정을 푼다. 모음에서 새 목표 음이 2ms 지속되면 9ms 동안 빠르게 전환한다. 이때 보정 시정수는 1.3ms, 나머지 구간은 7.6ms다. 공용 CycleShifter가 실제 주기를 옮긴다.
+- **포먼트** · 4ms마다 원래 음성의 22ms 구간을 18차 선형 예측으로 분석한다. 피치 이동 전후의 모음 스펙트럼 포락선 비율로 대칭 FIR 필터를 만들고 계수를 점진적으로 바꾼다. 저역 공명 위치는 최대 2.8% 낮추고 2.2kHz 이상은 원래 위치를 목표로 한다. 보정이 풀리면 필터도 빠진다. 48kHz에서 믹스 전 고정 지연은 282샘플(5.875ms)이며 주기 이동, 믹스, 장치 지연은 별도다.
+
+- **VER9 클린** · v19의 엔진 5다. 음정 검출과 주기 이동은 공유하고 `cleanSample`에서 보정량을 정한다. 현재 주파수가 12ms 지수 이동 평균에서 1.2% 이내면 목표 주파수와의 차이를 99% 보정한다. 3.8%까지 멀어지면 보정량을 56%까지 선형으로 낮춘다. 이동 비율은 ±6%로 제한하고 1.65ms 시정수로 따라간다. 자음과 무성 구간에서는 원래 비율로 돌아간다. 포먼트 목표는 원래 위치로 두며 그립의 어택과 고역 감쇠를 쓰지 않는다. 라이브와 저장 모두 보컬 믹스를 우회하고 별도 잔향을 저장하지 않는다. [측정 근거](tune-roadmap.md#ver9-클린)를 참고한다.
 
 **MR(Song)**
 - 녹음을 시작하면 `tune.LoopbackCapture`가 DLL의 process loopback으로 이 프로세스 트리를 뺀 PC 소리를 48 kHz 스테레오로 받는다. 그래서 모니터(같은 프로세스) 소리는 MR에 들어가지 않는다.
@@ -96,16 +108,18 @@ assets/ licenses/      아이콘, 외부 라이선스 원문
 **튠한 테이크**
 - 녹음은 항상 원본을 저장한다. 녹음을 시작할 때 튠이 켜져 있었으면, 저장 뒤 별도 스레드가 `tune.apply_to_take`로 임시 파일에 렌더하고 검증한 다음 원본을 `.raw/`로 옮기고 교체한다. 실패하면 원본이 남는다.
 - 처리 기록은 `.raw/<이름>.json`(`{"tune": true}`)이다. 기록 없는 옛 원본은 튠으로, 제거된 노이즈 게이트가 남긴 `{"tune": false, "gate": true}`는 `게이트` 배지로 읽는다.
-- 라이브와 파일은 같은 DSP라 VER1·VER2는 들은 소리와 저장된 소리가 같다. VER3 파일은 오토 레벨을 테이크 전체의 유성 RMS로 시작하고 잔향 꼬리를 최대 2초 더 담는다.
-- DLL의 노이즈 게이트와 노이즈 제거기는 쓰지 않는다(엔진마다 꺼진 채 시작).
+- 라이브와 파일은 같은 DSP 설정을 사용한다. 에코 등 mode3 체인을 쓰는 파일은 오토 레벨을 테이크 전체의 유성 RMS로 시작하고 잔향 꼬리를 최대 2초 더 담는다.
+- WASAPI는 게이트가 꺼져 있을 때 노이즈 제거기와 그 지연 버퍼(256프레임)를 건너뛴다. 출력은 저지연 공유 모드를 먼저 시도하고 열리지 않으면 일반 공유 모드로 전환한다.
 
 ## 네이티브 DLL
 
-`tune/ta_tune.dll`은 같은 저자의 별도 프로젝트 [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(MIT)에서 빌드한다. 엔진: 0 = 하드튠(VER1), 1 = Classic(VER2), 2 = mode3 보컬 체인(VER3). v9에 MR 캡처(`ta_loopback_*`), v10에 키 밖 음 허용(`ta_set_out_of_key`, `ta_monitor_set_out_of_key`)과 탭 시각(`ta_monitor_tap_start_time`, `ta_monitor_tap_filled`), v11에 믹스(`ta_set_mix`, `ta_monitor_set_mix`: 튠 단계를 뺀 mode3 체인을 VER1/VER2의 튠 뒤나 SELF의 생목소리 뒤에 붙임, +51 프레임)가 추가됐다. 믹스 스위치는 `song-settings.json`의 `mix`에 저장된다.
-정적 CRT, x64, 런타임 의존성이 없다. VER2 프리셋은 `tune/native.py`의 `PRESETS`에 있어 DLL을 다시 빌드하지 않고 조정할 수 있다.
+`tune/ta_tune.dll`은 같은 저자의 별도 프로젝트 [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(MIT)에서 빌드한다. DLL 엔진 번호는 0(하드튠), 1(Classic), 2(mode3 보컬 체인), 3(그립), 4(글라이드), 5(클린)다. v9에 MR 캡처(`ta_loopback_*`), v10에 키 밖 음 허용(`ta_set_out_of_key`, `ta_monitor_set_out_of_key`)과 탭 시각(`ta_monitor_tap_start_time`, `ta_monitor_tap_filled`), v11에 믹스(`ta_set_mix`, `ta_monitor_set_mix`: 튠 단계를 뺀 mode3 체인을 스냅의 튠 뒤나 노튠의 생목소리 뒤에 붙임, +51 프레임)가 추가됐다. 믹스 스위치는 `song-settings.json`의 `mix`에 저장된다.
+v18은 VER5 그립에 크롬의 구절별 음 선택과 15 ms 어택을 통합했다. VER7 글라이드는 내부 엔진 4에 연결한다. 라이브에서는 그립·글라이드·클린 상태를 따로 두고 전환할 때 이전 버전과 새 버전을 교차 페이드한다. 파일 렌더에서는 선택한 버전 하나만 초기화한다. [음색 설계와 실험](tune-roadmap.md)을 참고한다. `scripts/prepare-grip.sh`가 `VOCAL_TUNE_ROOT`(기본 `../vocal-tune-engine`)의 소스를 `build/` 아래로 복사한다. 그 복사본에만 `native/engine.patch`와 그립 헤더를 적용한다. macOS 빌드도 이 단계를 공유한다. 기준 소스는 데스크톱 워크플로에 고정한 커밋 `646dcc79739af7c29609d19fea1c7467dbdefcdf`다.
+
+Windows에서 네이티브 코드를 수정하면 WSL에서 아래 명령으로 DLL을 갱신한 뒤 앱을 빌드한다. Visual Studio x64 C++ 도구와 Windows SDK가 필요하다. 일반 앱 빌드는 저장소의 DLL을 사용한다.
 
 ```bash
-(cd ~/__dev/vocal-tune-engine && scripts/build-windows.sh) && cp ~/__dev/vocal-tune-engine/dist/ta_tune.dll speaking_recorder/tune/
+bash scripts/build-grip-windows.sh
 ```
 
 `tests/test_tune.py`의 옛 DLL 비교 테스트는 `.superpowers/testdata/`(Git 제외)에 기준 DLL이 있을 때만 실행된다.
@@ -123,15 +137,16 @@ assets/ licenses/      아이콘, 외부 라이선스 원문
 2. **상태의 근거를 구분한다.** 선택한 출력은 다음 모니터링 대상이다. 현재 열린 모니터와 미리듣기 장치, Windows 활성 세션, 장치 목록과 기본 출력으로 지도 경로를 정한다. 신호가 잠깐 조용해져도 열린 연결을 지우지 않는다. Windows에서 알 수 없는 물리적 연결은 사용자가 지정한 구성으로만 표현한다. 입력을 연 앱이 상대에게 실제로 전달했는지는 알 수 없다.
 3. **색과 모양을 함께 쓴다.** 노선 색은 역할이 고정이다(목소리 초록, Chrome·앱 파랑, 가상 마이크 주황, 최종 입력 듣기 보라). 활성 역은 노선 색으로 채운 원과 실선, 대기는 빈 원과 회색 점선(운행 중지), 분리는 회색과 사선 표시로 구분한다. 운행 중인 선에는 진행 방향 표시를 넣는다. 음소거와 조회 실패도 글자로 표시한다. 선이 교차할 때는 틈을 두고, 합쳐지는 선과 구분한다.
 4. **분기와 우회를 보존한다.** 동시에 보내는 대상마다 선을 하나씩 그린다. 우회한 하드웨어는 회색으로 경로 밖에 둔다. 소프트웨어 처리와 미리듣기는 실제 가동할 때만 전용 노드 또는 선을 그린다. 장치가 빠지면 남아 있던 활성 선과 클릭 대상도 정리한다. 다시 연결하면 현 상태를 다시 읽는다.
-5. **표시가 송출을 켜지 않는다.** 지도 갱신은 사용자의 장치 선택과 송출 상태를 임의로 변경하지 않는다. 미리듣기는 꺼진 상태로 시작한다. 음성·공유·미리듣기 중지와 앱 종료 시 관련 스트림을 닫는다.
+5. **최종 출력은 지도에서 현재 듣는 장치의 Windows ID를 호스트의 Local에 전달해 3초 RMS를 표시한다. 장치 전환 시 응답의 대상 ID가 현재 요청과 일치할 때만 값을 표시한다. 표시가 송출을 켜지 않는다.** 지도 갱신은 사용자의 장치 선택과 송출 상태를 임의로 변경하지 않는다. 미리듣기는 꺼진 상태로 시작한다. 음성·공유·미리듣기 중지와 앱 종료 시 관련 스트림을 닫는다.
 6. **변경을 검증한다.** 경로 선택은 `tests/test_routes.py`, 역·구간·클릭·해제는 `tests/test_metro.py`, 오디오 복사는 `tests/test_console.py`에서 검증한다. 장치 교체, 실패, 무음, 음소거, 창 최소 크기를 포함하고 실제 장치에서 확인한 범위를 보고한다.
 
 | 동작 | 표시할 경로 |
 | --- | --- |
 | 입력 장치 | 마이크 → 입력 장치(하드웨어 이름) → 보정 → 선택한 대상. |
-| 오토튠 | 입력 장치와 출력 분기 사이에 오토튠 노드를 둔다. VER1~3 ON/MAX면 노드를 지나고, OFF·SELF면 노드를 회색으로 남기고 위로 돌아가는 우회선(클릭 대상은 그대로 `tune`)을 그린다. 튠 버튼은 마이크를 끄지 않는다(끄기는 `toggle_monitor`). |
+| 오토튠 | 입력 장치와 출력 분기 사이에 오토튠 노드를 둔다. VER1·3·5·7·9가 ON이면 노드를 지나고, OFF·노튠이면 노드를 회색으로 남기고 위로 돌아가는 우회선(클릭 대상은 그대로 `tune`)을 그린다. 튠 버튼은 마이크를 끄지 않는다(끄기는 `toggle_monitor`). |
 | 마이크 꺼짐 | Chrome이 재생 중인 장치가 있으면 그 경로, 없으면 '내 목소리 듣기'에서 고른 장치를 대기로, 그것도 없으면 Windows 기본 출력을 그린다. |
-| 출력 줄 | Windows 뒤에 장치 노드를 최대 둘 둔다. 첫 줄은 내 목소리의 장치, 둘째 줄은 Chrome이 재생 중인 다른 장치, 없으면 소리가 나는 장치(기본 출력 먼저), 없으면 기본 출력, 없으면 마이크와 같은 기기의 출력이다(`routes.second_lane`). 장치 미터가 −60 dBFS를 넘고 음소거가 아니면 역을 켜고(들어오는 노선 색으로 채움: 내 목소리 초록, Windows를 거친 다른 앱 파랑, 지도가 추적하지 않는 소리는 흰색) Windows 노드도 켠다. Edge·게임처럼 지도가 추적하지 않는 소리도 이렇게 노드로 드러난다. 상세는 역할 · 상태("기본 출력 · 재생 중", "내 목소리 · 대기", "음소거")다. Windows 노드에는 "기본 · 장치"를 쓴다. 목소리는 오토튠에서 Windows 위를 넘어 첫 줄 장치로 바로 가는 별도 선(`edge=local`)이고, Windows → 장치 선(`edge=win0/1`)은 다른 앱 소리다. 기본 출력이거나 Chrome이 보내거나 직접 듣기·최종 듣기 없이 소리가 나면 켠다. 선을 누르면 연결이 독립적으로 바뀐다: 목소리·가상 마이크·공유는 각 버튼과 같고, Windows → 장치는 그 장치를 기본 출력으로 만든다(라디오). 켜진 기본 출력 선은 끌 수 없다고 알린다(Windows는 출력 없음을 지원하지 않음). |
+| 출력 줄 | Windows 뒤에 장치 노드를 최대 둘 둔다. 첫 줄은 내 목소리의 장치다. 둘째 줄은 동시 듣기 장치 또는 추가로 들을 수 있는 기본 출력을 우선한다. 그 외에는 Chrome이 재생 중인 다른 장치, 없으면 소리가 나는 장치(기본 출력 먼저), 없으면 기본 출력, 없으면 마이크와 같은 기기의 출력이다(`routes.second_lane`). 장치 미터가 −60 dBFS를 넘고 음소거가 아니면 역을 켜고(들어오는 노선 색으로 채움: 내 목소리 초록, Windows를 거친 다른 앱 파랑, 지도가 추적하지 않는 소리는 흰색) Windows 노드도 켠다. Edge·게임처럼 지도가 추적하지 않는 소리도 이렇게 노드로 드러난다. 상세는 역할 · 상태("기본 출력 · 재생 중", "내 목소리 · 대기", "음소거")다. Windows 노드에는 "기본 · 장치"를 쓴다. 목소리는 오토튠에서 Windows 위를 넘어 첫 줄 장치로 바로 가는 별도 선(`edge=local`)이고, Windows → 장치 선(`edge=win0/1`)은 다른 앱 소리다. 기본 출력이거나 Chrome이 보내거나 직접 듣기·최종 듣기 없이 소리가 나면 켠다. 선을 누르면 연결이 독립적으로 바뀐다: 목소리·가상 마이크·공유는 각 버튼과 같고, Windows → 장치는 그 장치를 기본 출력으로 만든다(라디오). 켜진 기본 출력 선은 끌 수 없다고 알린다(Windows는 출력 없음을 지원하지 않음). |
+| 기본 출력 듣기 | MiniFuse 1과 가상 케이블을 제외한 기본 출력으로 오토튠 뒤에서 직접 분기한다(`voice_target`). 내 출력으로 듣는 중에 누르면 네이티브 엔진의 두 번째 출력을 열고, 다시 누르면 그 출력만 닫는다. 가상 마이크 송출 중이거나 마이크가 꺼져 있으면 듣기 장치만 전환한다. 전환해도 떠난 장치는 첫 줄에 남고(`home`) 그쪽으로 돌아가는 점선(`voice_home`)이 생긴다. 분기선은 켜진 채로 그린다. 둘 중 하나를 누르면 전환을 되돌린다(전환하면서 켠 마이크는 끄고, 가상 마이크만 보내던 상태는 다시 그 상태로). 두 장치로 듣다가 송출을 켜면 추가 듣기를 중지한다. 기본 출력이 바뀌어도 이미 열린 경로는 실제 장치를 따라 그린다. |
 | Chrome | 일반 재생과 가상 마이크 공유를 분리한다. 실제 증폭되는 재생 경로에만 Volume Booster를 넣는다. |
 | 가상 마이크 | 입력을 연 외부 앱까지 표시한다. 송출은 꺼져 있고 앱만 열어 둔 경우도 구분한다. |
 | 최종 입력 듣기 | CABLE Output → 듣기 스트림이 연 실제 출력 장치. 듣기 선은 켰을 때만 표시하고, Audio Tower 자신은 외부 수신 앱에서 제외한다. 기존 목소리 직접 듣기와 중복하지 않는다. |

@@ -1,0 +1,45 @@
+"""Launch Audio Tower from Python or the packaged desktop app."""
+
+import sys
+
+
+def main() -> int:
+    from audio_tower.bootstrap import select_platform
+
+    try:
+        platform = select_platform()
+    except OSError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if sys.platform == "win32":
+        platform.desktop.enable_dpi_awareness()
+
+    from PySide6.QtWidgets import QApplication
+
+    from audio_tower.config import APP_NAME
+    from audio_tower.qtui import theme
+    from audio_tower.qtui.dialogs import notice
+    from audio_tower.qtui.kit import Root
+    from audio_tower.ui.controller import RecorderApp
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    theme.apply(app)
+    root = Root(platform=platform)
+    try:
+        import sounddevice as sd
+        controller = RecorderApp(root, sd, platform=platform)
+    except Exception as exc:
+        notice(None, APP_NAME, f"앱을 시작할 수 없습니다.\n{exc}", "error")
+        root.destroy()
+        return 1
+
+    root.show()
+    if "--smoke-test" in sys.argv:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(1000, controller.shutdown)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
