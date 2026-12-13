@@ -8,7 +8,7 @@ rem uv creates .venv-win from pyproject.toml and uv.lock.
 set "UV=uv"
 where uv >nul 2>&1
 if not errorlevel 1 goto uv_ready
-py -3 -c "import sys; assert sys.version_info >= (3, 11), 'Python 3.11+ is required'" >nul 2>&1
+py -3 -c "import sys; assert sys.version_info >= (3, 12), 'Python 3.12+ is required'" >nul 2>&1
 if errorlevel 1 goto python_error
 set "UV=py -3 -m uv"
 py -3 -m uv --version >nul 2>&1
@@ -43,7 +43,7 @@ if /i not "%~1"=="--no-pause" pause
 exit /b 0
 
 :python_error
-echo ERROR: Install uv, or Windows Python 3.11 or newer with the Python launcher.
+echo ERROR: Install uv, or Windows Python 3.12 or newer with the Python launcher.
 goto failed
 :uv_error
 echo ERROR: Could not install uv. Install it from https://docs.astral.sh/uv/ and retry.

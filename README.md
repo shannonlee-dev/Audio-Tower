@@ -29,7 +29,7 @@ PC 소리가 어디로 흐르는지 노선도로 보여 주고, 선을 눌러 �
 
 소스에서 빌드하려면 다음도 필요합니다.
 
-- Windows용 [uv](https://docs.astral.sh/uv/), 또는 Windows Python 3.11 이상(Python Launcher 포함. 빌드할 때 uv를 자동으로 설치합니다)
+- Windows용 [uv](https://docs.astral.sh/uv/), 또는 Windows Python 3.12 이상(Python Launcher 포함. 빌드할 때 uv를 자동으로 설치합니다)
 - .NET 10 SDK
 - Volume Booster 소스. 기본 위치는 `%USERPROFILE%\__dev\volume-booster`이고, 다른 곳에 있으면 `VOLUME_BOOSTER_ROOT`로 지정합니다.
 

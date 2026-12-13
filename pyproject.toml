@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Windows audio routing, mixing and recording desktop app"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "sounddevice==0.5.3",
     "audioop-lts==0.2.2; python_version >= '3.13'",
