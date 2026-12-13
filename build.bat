@@ -4,16 +4,24 @@ rem pushd supports a WSL UNC project path by allocating a temporary drive.
 pushd "%~dp0"
 if errorlevel 1 goto location_error
 
+rem uv creates .venv-win from pyproject.toml and uv.lock.
+set "UV=uv"
+where uv >nul 2>&1
+if not errorlevel 1 goto uv_ready
 py -3 -c "import sys; assert sys.version_info >= (3, 11), 'Python 3.11+ is required'" >nul 2>&1
 if errorlevel 1 goto python_error
-if not exist ".venv-win\Scripts\python.exe" (
-    py -3 -m venv .venv-win
-    if errorlevel 1 goto failed
-    if not errorlevel 0 goto failed
-)
-set "SPEAKING_PYTHON=.venv-win\Scripts\python.exe"
-"%SPEAKING_PYTHON%" -m pip install -r requirements.txt
+set "UV=py -3 -m uv"
+py -3 -m uv --version >nul 2>&1
+if not errorlevel 1 goto uv_ready
+py -3 -m pip install --user --upgrade uv
+if errorlevel 1 goto uv_error
+:uv_ready
+set "UV_PROJECT_ENVIRONMENT=.venv-win"
+rem The project often lives on a WSL share, where hardlinks fail.
+set "UV_LINK_MODE=copy"
+%UV% sync --locked
 if not "%errorlevel%"=="0" goto failed
+set "SPEAKING_PYTHON=.venv-win\Scripts\python.exe"
 "%SPEAKING_PYTHON%" -m unittest discover -s tests -v
 if not "%errorlevel%"=="0" goto failed
 if not defined VOLUME_BOOSTER_ROOT set "VOLUME_BOOSTER_ROOT=%USERPROFILE%\__dev\volume-booster"
@@ -35,7 +43,10 @@ if /i not "%~1"=="--no-pause" pause
 exit /b 0
 
 :python_error
-echo ERROR: Install Windows Python 3.11 or newer with the Python launcher and Tcl/Tk.
+echo ERROR: Install uv, or Windows Python 3.11 or newer with the Python launcher.
+goto failed
+:uv_error
+echo ERROR: Could not install uv. Install it from https://docs.astral.sh/uv/ and retry.
 goto failed
 :shortcut_error
 echo ERROR: EXE was built, but shortcut installation failed. Close the app and retry.

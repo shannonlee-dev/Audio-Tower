@@ -29,7 +29,7 @@ PC 소리가 어디로 흐르는지 노선도로 보여 주고, 선을 눌러 �
 
 소스에서 빌드하려면 다음도 필요합니다.
 
-- Windows Python 3.11 이상(Python Launcher와 Tcl/Tk 포함)
+- Windows용 [uv](https://docs.astral.sh/uv/), 또는 Windows Python 3.11 이상(Python Launcher 포함. 빌드할 때 uv를 자동으로 설치합니다)
 - .NET 10 SDK
 - Volume Booster 소스. 기본 위치는 `%USERPROFILE%\__dev\volume-booster`이고, 다른 곳에 있으면 `VOLUME_BOOSTER_ROOT`로 지정합니다.
 
@@ -45,7 +45,7 @@ WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
 
 `build.bat`는 다음을 순서대로 합니다.
 
-1. `.venv-win`을 만들고 의존성을 설치한 뒤 테스트를 실행합니다.
+1. [uv](https://docs.astral.sh/uv/)로 `.venv-win`에 `uv.lock`의 의존성을 맞춘 뒤 테스트를 실행합니다. uv가 없으면 `py -3 -m pip install --user uv`로 먼저 설치합니다.
 2. EXE와 배포용 `dist\AudioTower-windows.zip`을 만들고 검증합니다.
 3. `%LOCALAPPDATA%\Programs\AudioTower\`에 설치하고 바탕화면 바로가기를 만듭니다.
 
@@ -70,14 +70,12 @@ macOS에서는 녹음실만 개발 중이며, 실제 Mac에서 빌드와 오디�
 
 - **지원 대상**: 마이크 녹음, WAV 재생, 튠, 단일 출력 모니터링
 - **미지원**: 소리 지도, 앱별 증폭, Game Bar, Chrome 공유, 자동 MR 캡처, 동시 출력
-- **준비물**: Python 3.12, Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)
+- **준비물**: [uv](https://docs.astral.sh/uv/), Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)
   - vocal-tune-engine은 이 저장소와 같은 상위 폴더에 두거나 `VOCAL_TUNE_ROOT`로 위치를 지정합니다.
   - BlackHole 같은 가상 장치는 따로 설치합니다.
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+uv sync
 bash scripts/build-macos.sh
 ```
 
@@ -128,13 +126,15 @@ bash scripts/build-macos.sh
 - 화면 디자인 기준: [DESIGN.md](DESIGN.md)
 - 제품 방향: [PRODUCT.md](PRODUCT.md)
 
-테스트는 Windows Python으로 실행합니다.
+의존성은 `pyproject.toml`과 `uv.lock`으로 관리합니다. 패키지를 바꿀 때는 `uv add`나 `uv remove`를 쓰고, 바뀐 `uv.lock`을 함께 커밋합니다.
 
-```bat
-.venv-win\Scripts\python.exe -m unittest discover -s tests
+WSL이나 macOS에서는 다음 명령으로 테스트합니다. Windows 전용 검증은 빌드에 포함되어 있습니다.
+
+```bash
+QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests
 ```
 
-소스에서 바로 실행하려면 `.venv-win\Scripts\python.exe -m audio_tower`를 씁니다. 코드를 바꾼 뒤에는 위 [설치](#이-pc에서-빌드해-설치) 명령으로 다시 빌드해 설치된 앱을 갱신합니다.
+Windows에서 소스로 바로 실행하려면 `build.bat`이 만든 `.venv-win`을 씁니다: `.venv-win\Scripts\python.exe -m audio_tower`. 코드를 바꾼 뒤에는 위 [설치](#이-pc에서-빌드해-설치) 명령으로 다시 빌드해 설치된 앱을 갱신합니다.
 
 녹음 폴더에 전용 아이콘을 붙이려면 다음을 실행합니다.
 
