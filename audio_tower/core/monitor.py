@@ -178,7 +178,7 @@ class Monitor:
         devices = self.audio.query_devices()
         targets = tuple(devices[i]["name"].strip() for i in (output, mirror) if i is not None)
         if mirror is not None and self.native is None:
-            raise OSError("현재 오디오 엔진은 동시 출력을 지원하지 않습니다.")
+            raise OSError("튠 엔진 없이 듣는 중에는 동시 출력을 쓸 수 없습니다.")
         if self.native is not None:
             try:
                 names = (devices[source]["name"].strip(), *targets)

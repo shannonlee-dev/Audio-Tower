@@ -108,14 +108,14 @@ class NoteNameTests(unittest.TestCase):
             return 440 * 2 ** ((midi - 69 + cents / 100) / 12)
 
         g3 = tune.describe_pitch(hz(55))
-        self.assertEqual((g3["label"], g3["letter"], g3["advice"]), ("1옥타브 솔", "G3", "정확해요"))
+        self.assertEqual((g3["label"], g3["letter"], g3["advice"]), ("1옥타브 솔", "G3", "정확합니다"))
         self.assertEqual(tune.describe_pitch(hz(60))["label"], "2옥타브 도")   # middle C
         self.assertEqual(tune.describe_pitch(hz(69))["label"], "2옥타브 라")   # A4
         self.assertEqual(tune.describe_pitch(hz(72))["label"], "3옥타브 도")   # C5
         self.assertEqual(tune.describe_pitch(hz(58))["label"], "1옥타브 라#")
         sharp = tune.describe_pitch(hz(55, 18))
-        self.assertEqual((sharp["cents"], sharp["advice"]), (18, "조금 높아요"))
-        self.assertEqual(tune.describe_pitch(hz(55, -40))["advice"], "낮아요")
+        self.assertEqual((sharp["cents"], sharp["advice"]), (18, "조금 높습니다"))
+        self.assertEqual(tune.describe_pitch(hz(55, -40))["advice"], "낮습니다")
         self.assertIsNone(tune.describe_pitch(0))
 
 
@@ -203,7 +203,7 @@ class PresetTests(unittest.TestCase):
     def test_no_tune_has_no_version_prefix_and_keeps_pitch_off(self):
         from audio_tower.tune.presets import PRESETS, version_label
 
-        self.assertEqual(version_label(4), "노튠")
+        self.assertEqual(version_label(4), "원음")
         self.assertEqual(PRESETS[4].strength, tune.OFF)
         self.assertTrue(PRESETS[4].use_mix(True))
         self.assertFalse(PRESETS[4].use_mix(False))
@@ -786,10 +786,10 @@ class AutoTuneTests(unittest.TestCase):
             tune.apply_to_take(keyed, tune.ON, (9, False))
             self.assertLess(abs(1200 * math.log2(measure_hz(keyed) / (440 * 2 ** ((61 - 69) / 12)))), 10)
             self.assertEqual(tune.notes_name(0), "C Major / A Minor")
-            self.assertEqual(tune.scale_notes((9, True)), "A B C D E F G  ·  C Major와 같은 음")
-            self.assertEqual(tune.scale_notes((7, False)), "G A B C D E F#  ·  E Minor와 같은 음")
-            self.assertEqual(tune.scale_notes((3, False)).split("  ")[0], "Eb F G Ab Bb C D")
-            self.assertEqual(tune.scale_notes((4, True)).split("  ")[0], "E F# G A B C D")
+            self.assertEqual(tune.scale_notes((9, True)), "A B C D E F G (C Major와 같은 음)")
+            self.assertEqual(tune.scale_notes((7, False)), "G A B C D E F# (E Minor와 같은 음)")
+            self.assertEqual(tune.scale_notes((3, False)).split(" (")[0], "Eb F G Ab Bb C D")
+            self.assertEqual(tune.scale_notes((4, True)).split(" (")[0], "E F# G A B C D")
             self.assertEqual(sorted(r.path.name for r in scan_recordings(folder)),
                              ["keyed.wav", "max.wav", "take.wav"])  # .raw originals hidden
 

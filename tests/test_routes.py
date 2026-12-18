@@ -10,7 +10,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(send_level(-100, True, False), ("CABLE Output", "무음"))
         self.assertEqual(send_level(-32, True, False), ("목소리", "-32.0 dBFS"))
         self.assertEqual(send_level(-21, True, False), ("목소리", "-21.0 dBFS"))
-        self.assertEqual(send_level(-10, True, True), ("목소리 + Chrome", "-10.0 dBFS"))
+        self.assertEqual(send_level(-10, True, True), ("목소리와 Chrome", "-10.0 dBFS"))
         self.assertEqual(send_level(-21, False, True), ("Chrome", "-21.0 dBFS"))
 
     def test_send_target_is_about_minus_20_dbfs(self):
@@ -18,11 +18,11 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(SEND_TARGET, -20)
         self.assertEqual(send_target(None), ("최종 입력 목표 약 -20 dBFS", ""))
         self.assertEqual(send_target(-100), ("최종 입력 목표 약 -20 dBFS", ""))  # silence: no verdict
-        self.assertEqual(send_target(-30), ("최종 입력 목표 약 -20 dBFS · 작음", "low"))
-        self.assertEqual(send_target(-26), ("최종 입력 목표 약 -20 dBFS · 적당", "ok"))
-        self.assertEqual(send_target(-20), ("최종 입력 목표 약 -20 dBFS · 적당", "ok"))
-        self.assertEqual(send_target(-14), ("최종 입력 목표 약 -20 dBFS · 적당", "ok"))
-        self.assertEqual(send_target(-10), ("최종 입력 목표 약 -20 dBFS · 큼", "high"))
+        self.assertEqual(send_target(-30), ("최종 입력 목표 약 -20 dBFS, 작음", "low"))
+        self.assertEqual(send_target(-26), ("최종 입력 목표 약 -20 dBFS, 적당", "ok"))
+        self.assertEqual(send_target(-20), ("최종 입력 목표 약 -20 dBFS, 적당", "ok"))
+        self.assertEqual(send_target(-14), ("최종 입력 목표 약 -20 dBFS, 적당", "ok"))
+        self.assertEqual(send_target(-10), ("최종 입력 목표 약 -20 dBFS, 큼", "high"))
 
     def test_chrome_playback_exists_without_sharing_and_receivers_are_real(self):
         state = {"Chrome": [{"Output": "MiniFuse", "Peak": .42, "Muted": False}],
@@ -154,6 +154,32 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(second_lane(jbl, (), devices(), jbl, fuse), fuse)  # the mic's device
         self.assertEqual(second_lane(fuse, (), {}, cable), "")
         self.assertEqual(second_lane("", (), {}, ""), "")
+
+
+class DeviceLabelTests(unittest.TestCase):
+    """An output is named device first, then which of its outputs; the raw Windows name stays
+    the key for every choice (and the tooltip)."""
+
+    def test_device_name_leads_and_the_endpoint_follows_shortened(self):
+        from audio_tower.core.routes import bare_name, device_label, split_endpoint
+
+        fuse = "Main Left/Right(2- MiniFuse 1 Start)"
+        self.assertEqual(device_label(fuse + " (마이크와 같은 장치)"), "MiniFuse 1 Start (Main L/R)")
+        self.assertEqual(device_label("헤드폰(JBL Tour Pro 3) (기본)"), "JBL Tour Pro 3 (헤드폰)")
+        self.assertEqual(device_label("스피커(Realtek(R) Audio)"), "Realtek(R) Audio (스피커)")
+        # Windows' own hardware name leads when it is known; an HDMI cable keeps its own.
+        self.assertEqual(device_label(fuse, "MiniFuse 1 Start"), "MiniFuse 1 Start (Main L/R)")
+        self.assertEqual(device_label("LG ULTRAGEAR(NVIDIA High Definition Audio)", "LG ULTRAGEAR"),
+                         "LG ULTRAGEAR")
+        # An old API's name cut short, with no closing bracket.
+        self.assertEqual(device_label("Mic/Line/Inst 1-2(2- MiniFuse 1"), "MiniFuse 1 (Mic/Line/Inst 1-2)")
+        # VB-CABLE keeps the names its guides use; a plain name stays as it is.
+        self.assertEqual(device_label("CABLE Input(VB-Audio Virtual Cable)"),
+                         "CABLE Input(VB-Audio Virtual Cable)")
+        self.assertEqual(device_label("Headphones"), "Headphones")
+        self.assertEqual(device_label(""), "")
+        self.assertEqual(bare_name(fuse + " (마이크와 같은 장치)"), fuse)
+        self.assertEqual(split_endpoint("스피커(Realtek(R) Audio)"), ("스피커", "Realtek(R) Audio"))
 
 
 class LiveRouteTests(unittest.TestCase):

@@ -1,0 +1,154 @@
+"""The 소리 길 summary band: what the virtual mic's listeners, my output device and a Game
+Bar recording each get, worked out from the routing state (no Qt)."""
+
+import unittest
+
+from audio_tower.core.gamebar import preview as record_preview
+from audio_tower.ui.routing import (
+    CAPTURE_AUDIO_OFF,
+    CAPTURE_MIC_OFF,
+    RECORD_ROWS,
+    capture_off,
+    listen_part,
+    listeners_name,
+    obj,
+    record_part,
+    record_rows,
+    send_part,
+    subject,
+    toward,
+)
+
+
+class JosaTests(unittest.TestCase):
+    def test_subject_and_direction_follow_how_the_word_is_read(self):
+        for word, josa in (("Discord", "가"), ("Steam", "이"), ("OBS Studio", "가"),
+                           ("헤드폰", "이"), ("스피커", "가"), ("Pro 3", "이"), ("Buds 2", "가"),
+                           ("", "가")):
+            self.assertEqual(subject(word), josa, word)
+        for word, josa in (("헤드폰", "으로"), ("스피커", "로"), ("마이크 출력", "으로"), ("마이크 케이블", "로"),
+                           ("MiniFuse 1 Start", "로"), ("JBL Tour Pro 3", "으로"),
+                           ("Buds 2", "로"), ("Speaker 7", "로"), ("Speaker 6", "으로"),
+                           ("Realtek(R) Audio", "로"), ("LG ULTRAGEAR", "로"), ("Steam", "으로")):
+            self.assertEqual(toward(word), josa, word)
+
+    def test_object_particle_follows_how_the_word_is_read(self):
+        for word, josa in (("목소리", "를"), ("목소리와 Chrome", "을"), ("Chrome", "을"),
+                           ("Discord", "를"), ("Steam", "을"), ("Game", "을"), ("헤드폰", "을"),
+                           ("Pro 3", "을"), ("Buds 2", "를"), ("Spotify", "를"), ("", "를")):
+            self.assertEqual(obj(word), josa, word)
+
+    def test_listeners_are_one_name(self):
+        self.assertEqual(listeners_name(None), "")
+        self.assertEqual(listeners_name([]), "")
+        self.assertEqual(listeners_name(["Discord"]), "Discord")
+        self.assertEqual(listeners_name(["Discord", "OBS"]), "Discord 외 1개 앱")
+
+
+class SendPartTests(unittest.TestCase):
+    def test_names_the_listener_and_what_it_gets(self):
+        part = send_part(["Discord"], True, False, True, False, tune="VER1 스냅")
+        self.assertEqual(part.title, "Discord가 듣는 소리")
+        self.assertEqual(part.main, "내 목소리, 튠 VER1 스냅")
+        self.assertEqual((part.voice, part.chrome), (True, False))
+        part = send_part(["Discord"], True, False, True, True)
+        self.assertEqual(part.main, "내 목소리와 Chrome")
+        self.assertTrue(part.voice and part.chrome)
+        part = send_part(None, True, False, False, False)
+        self.assertEqual(part.title, "가상 마이크로 가는 소리")
+        self.assertEqual(part.main, "보내는 소리 없음")
+
+    def test_nothing_is_heard_without_the_cable_or_while_it_is_muted(self):
+        part = send_part(["Discord"], False, False, True, True)
+        self.assertEqual(part.main, "보내는 소리 없음")
+        self.assertIn("VB-CABLE", part.detail)
+        self.assertFalse(part.voice or part.chrome)
+        part = send_part(["Discord"], True, True, True, False)
+        self.assertEqual(part.main, "들리는 소리 없음")
+        self.assertIn("음소거", part.detail)
+
+    def test_direct_playback_and_no_listener_are_said(self):
+        part = send_part(["Discord"], True, False, False, False, direct=True)
+        self.assertEqual(part.main, "Chrome")
+        self.assertIn("직접 재생", part.detail)
+        part = send_part([], True, False, True, False)
+        self.assertIn("아무도 듣지 않습니다", part.detail)
+
+
+class ListenPartTests(unittest.TestCase):
+    def test_names_the_device_and_what_plays_there(self):
+        part = listen_part("헤드폰", True, ["Chrome"])
+        self.assertEqual(part.title, "헤드폰으로 듣는 소리")
+        self.assertEqual(part.main, "내 목소리, Chrome")
+        self.assertTrue(part.voice and part.chrome)
+        part = listen_part("MiniFuse 1 Start", False, [])
+        self.assertEqual(part.title, "MiniFuse 1 Start로 듣는 소리")
+        self.assertEqual(part.main, "들리는 소리 없음")
+        self.assertEqual(part.detail, "내 목소리는 듣지 않습니다.")
+
+    def test_final_listen_mute_and_no_device(self):
+        part = listen_part("헤드폰", False, [], preview=True, receivers=["Discord"])
+        self.assertEqual(part.main, "가상 마이크로 가는 소리")
+        self.assertIn("Discord에 가는 소리", part.detail)
+        part = listen_part("헤드폰", True, ["Chrome"], muted=True)
+        self.assertEqual(part.main, "들리는 소리 없음")
+        self.assertFalse(part.voice)
+        part = listen_part("", True, [])
+        self.assertEqual(part.title, "듣는 장치 없음")
+
+
+class RecordPartTests(unittest.TestCase):
+    def test_follows_the_game_bar_preview(self):
+        rows = record_preview(False, "cable", True, False, "same", True, False)
+        self.assertEqual(len(rows), len(RECORD_ROWS))
+        part = record_part(rows, "게임", "가상 마이크")
+        self.assertEqual(part.title, "녹화에 담길 소리")
+        self.assertIn("내 목소리", part.main)
+        self.assertTrue(part.voice)
+        self.assertIn("녹음할 오디오: 게임, 녹화 마이크: 가상 마이크", part.detail)
+        part = record_part(record_preview(False, "off", False, False, "unknown", False, True),
+                           "없음", "꺼짐")
+        self.assertFalse(part.voice)
+        for text in (part.title, part.main, part.detail):
+            self.assertNotIn("·", text)
+
+    def test_windows_capture_with_the_sound_off_records_nothing(self):
+        """Windows' own switch wins over the picks: with Game Bar's sound capture off no
+        source is in the video, and the band says why, in yellow."""
+        saved = ("꺼짐", "켜짐")
+        rows = record_rows(True, "cable", True, True, "same", True, False, saved)
+        self.assertEqual(rows, (("제외", CAPTURE_AUDIO_OFF),) * len(RECORD_ROWS))
+        part = record_part(rows, "모두", "가상 마이크", capture_off(saved, "cable"))
+        self.assertEqual(part.main, "담길 소리 없음")
+        self.assertIn(CAPTURE_AUDIO_OFF, part.detail)
+        self.assertEqual(part.tone, "amber")
+        self.assertFalse(part.voice or part.chrome)
+        # A silent pick asks for what Windows does anyway: its own reason stays.
+        silent = record_rows(False, "off", False, False, "unknown", False, True, saved)
+        self.assertEqual(silent, record_preview(False, "off", False, False, "unknown", False, True))
+
+    def test_windows_capture_with_the_mic_off_leaves_the_mic_out(self):
+        saved = ("켜짐", "꺼짐")
+        rows = record_rows(False, "cable", True, True, "browser", False, False, saved)
+        self.assertEqual(rows[0][0], "포함")  # the game is still recorded
+        self.assertEqual(rows[2], ("제외", CAPTURE_MIC_OFF))
+        self.assertEqual(rows[3][0], "제외")  # Chrome reached the video only through the mic
+        self.assertNotEqual(rows[1][0], "포함")  # so did the browser call
+        part = record_part(rows, "게임", "가상 마이크", capture_off(saved, "cable"))
+        self.assertEqual(part.main, "게임 소리")
+        self.assertIn(CAPTURE_MIC_OFF, part.detail)
+        self.assertEqual(part.tone, "amber")
+        # No mic picked: the Windows mic switch changes nothing and says nothing.
+        self.assertEqual(capture_off(saved, "off"), "")
+        self.assertEqual(record_rows(False, "off", True, True, "unknown", saved=saved),
+                         record_preview(False, "off", True, True, "unknown"))
+        # Unread or unknown switches leave the picks' prediction as it was.
+        for unknown in (("미확인", "미확인"), ("켜짐", "켜짐")):
+            self.assertEqual(record_rows(False, "cable", True, True, "same", saved=unknown),
+                             record_preview(False, "cable", True, True, "same"))
+            self.assertEqual(record_part(record_preview(False, "cable", True, True, "same"),
+                                         "게임", "가상 마이크").tone, "quiet")
+
+
+if __name__ == "__main__":
+    unittest.main()

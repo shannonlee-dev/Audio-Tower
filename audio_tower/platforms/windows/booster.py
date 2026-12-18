@@ -104,7 +104,7 @@ class AudioHost:
                 proc.stdin.close()
                 proc.wait()
         except (ValueError, OSError):
-            self.state = {"Error": "볼륨 엔진 연결 실패 · .NET 10 설치와 앱 파일을 확인하세요."}
+            self.state = {"Error": "볼륨 엔진 연결 실패: .NET 10 설치와 앱 파일을 확인하세요."}
 
     def request_stop(self):
         self.stop.set()

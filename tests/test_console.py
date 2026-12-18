@@ -26,7 +26,7 @@ class DirectMonitorTests(unittest.TestCase):
         live = SimpleNamespace(preview="", local="Phones", voice=False, chrome=False, mirror="")
         snapshot = Mock(live=live, cable=None, sink=None, available=False,
                         devices={"Phones": Output("Phones", "Phones", "이어폰")})
-        with patch("audio_tower.qtui.console.set_on"), patch("audio_tower.qtui.console.polish_tone"):
+        with patch("audio_tower.qtui.console.polish_tone"):
             Console._render_map(desk, snapshot, [])
             self.assertEqual(desk.diagram.draw.call_args.kwargs["local_db"], -21.5)
             row.key = "replacement"
@@ -38,6 +38,86 @@ class DirectMonitorTests(unittest.TestCase):
             snapshot.devices.clear()
             Console._render_map(desk, snapshot, [])
             self.assertEqual(desk.host.targets, (None, None))
+
+    def test_warning_line_says_the_lead_cause_once_in_yellow(self):
+        """The cause the system reports first is the page's one warning line, yellow whether
+        it is a device to connect or an error; guidance stays secondary."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from audio_tower.qtui.console import GUIDE, Console
+        from audio_tower.ui.routing import ENGINE_DETAIL, NO_CABLE, NO_OUTPUT
+
+        def render(causes):
+            desk = MagicMock(node_devices={}, voice_home="", endpoints=None, host=None)
+            desk.app = MagicMock(clip_until=0, outputs=[], state="idle", autotune_on=False,
+                                 dual=False)
+            desk.app.is_cable.return_value = False
+            desk.view.local_index = None
+            desk.view.mic.get.return_value = ""
+            live = SimpleNamespace(preview="", local="", voice=False, chrome=False, mirror="")
+            snapshot = SimpleNamespace(live=live, cable=None, sink=None, available=False,
+                                       devices={}, audible=False, music=False, cable_muted=False)
+            with patch("audio_tower.qtui.console.polish_tone") as tone:
+                Console._render_map(desk, snapshot, [], causes)
+            tones = [call.args[1] for call in tone.call_args_list if call.args[0] is desk.explain]
+            return desk.explain.configure.call_args.kwargs, tones
+
+        for cause, text, level in (("cable", NO_CABLE, "amber"), ("output", NO_OUTPUT, "red")):
+            said, tones = render([(cause, text, level), ("other", "두 번째 원인", "amber")])
+            self.assertEqual(said["text"], text)  # the first cause, once
+            self.assertEqual(tones, ["amber"])
+            self.assertNotEqual(said["tip"], ENGINE_DETAIL)
+        said, tones = render([])
+        self.assertEqual(said["text"], GUIDE)
+        self.assertEqual(tones, ["quiet"])
+        self.assertNotIn("·", GUIDE)
+
+    def test_switches_keep_their_cause_and_the_cards_do_not_repeat_it(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from audio_tower.qtui.console import Console
+        from audio_tower.ui.routing import NO_CABLE
+
+        desk = MagicMock()
+        desk.endpoints = MagicMock(items={})
+        desk.app = MagicMock(autotune_ready=True, outputs=[], dual=False, monitor_on=False,
+                             local_output="", state="idle", autotune_version=1)
+        desk.app.is_cable.return_value = False
+        desk.stereo.active = False
+        live = SimpleNamespace(local="", voice=False, chrome=False, preview="", mirror="")
+        snapshot = SimpleNamespace(live=live, available=False)
+        why = {"voice": "", "share": NO_CABLE, "local": "", "virtual": NO_CABLE}
+        with patch("audio_tower.qtui.console.blockers", return_value=why):
+            Console._render_controls(desk, snapshot, True, [("cable", NO_CABLE, "amber")], "cable")
+        self.assertEqual(desk.share.show_state.call_args.kwargs["why"], NO_CABLE)
+        self.assertEqual(desk.virtual.show_state.call_args.kwargs["why"], NO_CABLE)
+        self.assertFalse(desk.share.show_state.call_args.args[1])  # cannot be pressed
+        # The cards' words: the virtual mic says VB-CABLE is missing in its title; its
+        # listeners line keeps only the first short sentence of the cause.
+        self.assertTrue(NO_CABLE.split(". ")[0].startswith("VB-CABLE"))
+
+    def test_card_short_state_keeps_its_cause_and_an_idle_reading_is_empty(self):
+        """A card's short state carries the full cause as its tooltip, and a level readout
+        with nothing measured shows an empty value, not a path state."""
+        from PySide6.QtWidgets import QApplication
+        from audio_tower.qtui.app_mixer import Elided
+        from audio_tower.qtui.console import ENGINE_SHARE, ENGINE_SHORT, NO_READING, Readout
+
+        owned = QApplication.instance() is None
+        qt = QApplication.instance() or QApplication([])
+        if owned:
+            self.addCleanup(qt.shutdown)
+        notice = Elided()
+        readout = Readout()
+        self.addCleanup(lambda: (notice.deleteLater(), readout.deleteLater()))
+        notice.resize(600, 20)
+        notice.configure(text=ENGINE_SHORT, tip=ENGINE_SHARE)
+        self.assertEqual(notice.text(), ENGINE_SHORT)
+        self.assertEqual(notice.toolTip(), ENGINE_SHARE)
+        notice.configure(text="Chrome 전체 탭의 소리", tip="")
+        self.assertEqual(notice.toolTip(), "")
+        self.assertEqual(readout.text(), NO_READING)
+        self.assertGreaterEqual(readout.width(), readout.fontMetrics().horizontalAdvance("-00.0 dB"))
 
     def test_switch_to_default_keeps_virtual_send_and_ignores_disconnection(self):
         from types import SimpleNamespace

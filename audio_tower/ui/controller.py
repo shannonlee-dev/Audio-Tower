@@ -14,14 +14,22 @@ from ..config import SONG, Mode, load_mix, load_settings, save_mix, save_setting
 from ..core.monitor import Monitor
 from ..core.recorder import Recorder, RecordingResult
 from ..core.takes import companions
-from ..qtui.song import LISTEN_OFF, SongView
-from ..tune.presets import PRESETS, version_label
+from ..qtui.song import LISTEN_OFF, VERSION_SHORTCUTS, SongView
+from ..tune.presets import PRESETS, version_label, with_mix
+from .routing import (
+    BUSY,
+    NO_MIC,
+    NO_OUTPUT,
+    NO_TUNE_OUTPUT,
+    RECORD_BUSY,
+    RECORD_SHARING,
+    STOP_PARTS,
+)
 
 # Input-clipping warning on the status line (it covers the status for CLIP_HOLD seconds).
-CLIP_WARNING = "입력이 너무 커요 · 오인페 GAIN을 낮춰 주세요"
+CLIP_WARNING = "입력이 너무 큽니다. 오인페 GAIN을 낮추세요"
 CLIP_THRESHOLD = 0.891  # -1 dBFS
 CLIP_HOLD = 3.0  # seconds the warning stays up
-VERSION_SHORTCUTS = {"t": 1, "u": 3, "i": 4, "k": 5, "j": 7, "9": 9}
 
 
 class RecorderApp:
@@ -53,9 +61,12 @@ class RecorderApp:
         self.local_output = None
         self.dual = False
         self.monitor = None
+        # Whether the 튠 엔진 (ta_tune.dll) loaded: the one state every screen's 튠 엔진 message
+        # reads (the studio's tune note, the map's hint, the dock and the game bar).
+        self.autotune_ready = mode is SONG and tune.available()
         # The DLL's monitor and MR capture need the real sound card, not a test double.
-        self.native_audio = (services is not None and mode is SONG and getattr(audio, "__name__", "") == "sounddevice"
-                             and tune.available())
+        self.native_audio = (services is not None and self.autotune_ready
+                             and getattr(audio, "__name__", "") == "sounddevice")
         if mode is SONG:
             self.monitor = Monitor(audio, services.native_monitor() if self.native_audio else None,
                                    devices=self.device_policy, dsp=tune,
@@ -65,7 +76,6 @@ class RecorderApp:
         self.loopback_ok = True  # MR capture worked or was not tried yet this session
         self.backing_offered = False
         # Song mode: pitch correction for live monitoring and for the saved take.
-        self.autotune_ready = mode is SONG and tune.available()
         self.autotune_version = 1
         self.autotune_on = False
         self.tune_take = tune.OFF
@@ -105,6 +115,7 @@ class RecorderApp:
         if mode is SONG:
             self.view.library.audio = audio  # the mixer plays through it
             self.view.mix.set(self.mix)
+            self.view.set_engine(self.autotune_ready)
         self.view.library.load(self.folder)
         # A view may omit a control; its shortcut then does nothing.
         self.shortcut_buttons = {
@@ -161,33 +172,47 @@ class RecorderApp:
             return None
         return "break"
 
+    def shortcut_rows(self):
+        """The F1 sheet as groups of (key, action), in the words the buttons use."""
+        console = getattr(self, "console", None) is not None
+        keys = [("Ctrl+Shift+X", f"모두 중지 ({STOP_PARTS})")] if console else []
+        keys += [
+            ("Ctrl+R", "녹음 시작"),
+            ("Ctrl+S", "녹음 종료 및 저장"),
+        ]
+        if "p" in self.shortcut_buttons:  # the studio has no play button, so no Ctrl+P
+            keys.append(("Ctrl+P", "최근 파일 재생"))
+        keys += [
+            ("Esc", "재생 중지 (녹음은 계속)"),
+            ("Ctrl+O", "저장 폴더 열기"),
+        ]
+        if self.monitor is not None:
+            keys += [(f"Ctrl+{key.upper()}", f"{version_label(n)} 켜기/끄기")
+                     for key, n in VERSION_SHORTCUTS.items()]
+        keys.append(("F5", "장치 새로고침"))
+        if console:
+            keys.append(("Ctrl+1~4", "소리 길 / 앱별 믹서 / 녹화 소리 / 녹음실"))
+        keys.append(("F1", "단축키 안내"))
+        moves = [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")]
+        if console:
+            moves.append(("화살표", "소리 길의 연결선과 Windows 장치 사이 이동"))
+        return [keys, moves]
+
     def show_shortcuts(self):
         from .dialogs import messagebox
 
         messagebox.showinfo(
             "단축키 안내",
-            "Ctrl+Shift+X  마이크 출력과 Chrome 공유 중지\n"
-            "Ctrl+R  녹음 시작\n"
-            "Ctrl+S  녹음 종료 및 저장\n"
-            "Ctrl+P  최근 파일 재생\n"
-            "Esc  재생 중지 (녹음은 계속)\n"
-            "Ctrl+O  저장 폴더 열기\n"
-            + ("".join(f"Ctrl+{key.upper()}  {version_label(n)} ON/OFF\n"
-                       for key, n in VERSION_SHORTCUTS.items())
-               if self.monitor is not None else "")
-            + "F5  마이크 새로 고침\n"
-            "F1  단축키 안내\n\n"
-            "Tab / Shift+Tab  다음 / 이전 항목\n"
-            "Space  선택한 버튼 실행\n\n"
             "앱 창이 활성화되어 있을 때 사용할 수 있습니다.\n"
             "사용할 수 없는 버튼의 단축키는 동작하지 않습니다.",
             parent=self.root,
+            rows=self.shortcut_rows(),
         )
 
-    def show_warning(self, title, message):
+    def show_warning(self, title, message, detail=""):
         from .dialogs import messagebox
 
-        messagebox.showwarning(title, message, parent=self.root)
+        messagebox.showwarning(title, message, parent=self.root, **({"detail": detail} if detail else {}))
 
     def refresh_devices(self):
         if self.state != "idle":
@@ -220,20 +245,30 @@ class RecorderApp:
         ):
             if button is not None:
                 button.configure(state="normal" if enabled else "disabled")
-        if self.console and self.console.stereo.active:
+        sharing = bool(self.console and self.console.stereo.active)
+        if sharing:
             self.view.start_button.configure(state="disabled")
+        if hasattr(self.view, "set_record_why"):
+            self.view.set_record_why(
+                RECORD_BUSY.get(self.state, "") if not idle else
+                NO_MIC if not self.devices else RECORD_SHARING if sharing else "")
         if self.monitor is not None:
             ready = self.state != "loading" and bool(self.outputs)
+            why = "" if ready else BUSY["loading"] if self.state == "loading" else NO_TUNE_OUTPUT
             self.view.set_listen(self.autotune_version, self.autotune_on and self.monitor_on,
-                                 ready)
+                                 ready, why=why)
             # Switching output restarts the engine, which would cut a take fed by it.
             self.view.monitor_output.configure(state="readonly" if ready and idle else "disabled")
             self.update_route(ready and idle)
             self.view.set_key(self.autotune_key, self.autotune_ready and self.state != "tuning")
             clean = self.autotune_on and self.autotune_version == 9
             self.view.mix.set(self.mix and not clean)
-            editable = self.autotune_ready and self.state != "tuning" and not clean
+            # While no preset can run, 믹스 has nothing to mix: off like the presets, with
+            # their reason, its value kept for when they can run again.
+            editable = ready and self.autotune_ready and self.state != "tuning" and not clean
             self.view.mix_box.configure(state="normal" if editable else "disabled")
+            if hasattr(self.view, "set_mix_why"):
+                self.view.set_mix_why("" if ready else why)
 
     def is_cable(self, name):
         return self.device_policy.virtual_output(name)
@@ -249,7 +284,12 @@ class RecorderApp:
                       if self.device_policy.preferred_virtual_output(name)), None)
         if local is None or cable is None or virtual:
             self.dual = False
-        self.view.set_route(local, cable, enabled, self.monitor_on, virtual, self.dual)
+        # What keeps all three route pills off (each pill adds its own missing device).
+        if self.state != "loading" and not self.outputs:
+            why = NO_MIC if not self.devices else NO_OUTPUT
+        else:
+            why = BUSY.get(self.state, "")
+        self.view.set_route(local, cable, enabled, self.monitor_on, virtual, self.dual, why=why)
 
     def both_outputs(self):
         v = self.view
@@ -378,7 +418,7 @@ class RecorderApp:
                 else:
                     self.monitor.start(self.devices[mic][0], self.outputs[out][0])
             except Exception as exc:
-                self.view.monitor_status.set("모니터링을 시작하지 못했어요")
+                self.view.monitor_status.set("모니터링을 시작하지 못했습니다")
                 messagebox.showerror("모니터링 시작 실패", str(exc), parent=self.root)
                 self.update_buttons()
                 return
@@ -391,11 +431,12 @@ class RecorderApp:
         path = "저지연 엔진" if self.monitor.using_native else f"{self.monitor.rate:,} Hz"
         virtual = self.is_cable(self.view.monitor_output.get())
         voice = version_label(self.autotune_version) if self.autotune_on else "내 목소리"
+        if self.mixed():
+            voice = with_mix(voice)
         self.view.monitor_status.set(
-            voice + (" 듣기 + 송출 중" if self.dual else " 송출 중" if virtual else " 듣는 중")
-            + (" + 믹스" if self.mixed() else "")
-            + f" · {path}"
-            + (f" · 지연 {'최소' if self.monitor.latency_is_minimum else '약'} {latency} ms (추정)"
+            voice + (" 듣기와 송출 중" if self.dual else " 송출 중" if virtual else " 듣는 중")
+            + f", {path}"
+            + (f", 지연 {'최소' if self.monitor.latency_is_minimum else '약'} {latency} ms (추정)"
                if latency else "")
         )
 
@@ -498,7 +539,8 @@ class RecorderApp:
 
     def begin_tuning(self, path, level, key, version, out_of_key, mix):
         self.state = "tuning"
-        self.tuning_name = version_label(version) + (" + 믹스" if mix and not PRESETS[version].built_in_mix else "")
+        name = version_label(version)
+        self.tuning_name = with_mix(name) if mix and not PRESETS[version].built_in_mix else name
         self.view.status.set(f"{self.tuning_name} 적용 중…")
         self.update_buttons()
         events = self.tune_events
@@ -528,7 +570,7 @@ class RecorderApp:
         if self.state != "idle" or self.view.mic.current() < 0:
             return
         if self.console and self.console.stereo.active:
-            self.show_warning("스믹 켜짐", "녹음하려면 먼저 Chrome 공유를 꺼 주세요.")
+            self.show_warning("스믹 켜짐", RECORD_SHARING)
             return
         issue = self.desktop.microphone_access_issue()
         if issue:
@@ -635,12 +677,12 @@ class RecorderApp:
             if kind == "started":
                 self.started = data["started"]
                 rate = data["rate"]
-                suffix = " · 호환 레이트 사용" if rate != 48000 else ""
+                suffix = ", 호환 레이트 사용" if rate != 48000 else ""
                 if data.get("backing"):
-                    suffix += " · MR 함께 녹음"
+                    suffix += ", MR 함께 녹음"
                 elif self.backing_offered:
                     self.loopback_ok = False  # unsupported here: don't retry (and wait) every take
-                self.view.format_text.set(f"WAV · PCM 16-bit · Mono · {rate:,} Hz{suffix}")
+                self.view.format_text.set(f"WAV, PCM 16-bit, Mono, {rate:,} Hz{suffix}")
                 if self.state == "starting":
                     self.state = "recording"
                     self.view.status.set("녹음 중")
@@ -657,7 +699,7 @@ class RecorderApp:
             self.state = "idle"
             name = self.tuning_name  # no new take starts while tuning
             if error:
-                self.view.status.set(f"{name} 실패 · 원본 그대로 저장됨")
+                self.view.status.set(f"{name} 실패, 원본 그대로 저장됨")
                 self.show_warning(f"{name} 적용 실패", f"원본 녹음은 그대로 남아 있습니다.\n{path}\n{error}")
             else:
                 self.view.status.set(f"{name} 적용 완료")
@@ -668,7 +710,7 @@ class RecorderApp:
                 self.monitor.stop()
                 self.monitor_on = False
                 self.reset_tune()
-                self.view.monitor_status.set("모니터링이 중단됐어요 · 장치 연결을 확인하세요")
+                self.view.monitor_status.set("모니터링이 중단됐습니다. 장치 연결을 확인하세요")
                 self.update_buttons()
             level = self.monitor.take_peak() if self.monitor_on else 0.0
             self.view.show_level(level, self.monitor.output_db() if self.monitor_on else None,
@@ -715,17 +757,17 @@ class RecorderApp:
             self.view.path_text.set(str(result.path))
         saved = "저장 완료"
         if result.backing is not None:
-            saved += " · MR 포함"
+            saved += ", MR 포함"
         elif result.backing_error:
-            saved += " · MR 없음"
+            saved += ", MR 없음"
         self.view.status.set(
-            "오류 · 보존 파일 확인"
+            "오류: 보존 파일을 확인하세요"
             if result.error
-            else (saved if result.path else "대기 · 녹음 데이터 없음")
+            else (saved if result.path else "대기: 녹음 데이터 없음")
         )
         if result.backing_error and result.path is not None and not discard \
                 and not result.error and not self.close_mode:
-            self.show_warning("MR 녹음", f"목소리는 그대로 저장됐어요.\n{result.backing_error}")
+            self.show_warning("MR 녹음", f"목소리는 그대로 저장됐습니다.\n{result.backing_error}")
         self.update_buttons()
         if (self.tune_take or self.take_mix) and result.path is not None and not discard \
                 and not result.error and not self.close_mode:
@@ -826,7 +868,7 @@ class RecorderApp:
         if self.state in ("starting", "recording"):
             answer = messagebox.askyesnocancel(
                 "녹음 중 종료",
-                "현재 녹음을 저장하고 종료할까요?\n\n"
+                "현재 녹음을 저장하고 종료하시겠습니까?\n\n"
                 "예: 저장 후 종료\n아니요: 현재 녹음 삭제 후 종료\n"
                 "취소: 계속 녹음",
                 parent=self.root,
@@ -839,6 +881,6 @@ class RecorderApp:
             self.close_mode = "save" if answer else "discard"
             self.stop()
         elif self.state in ("saving", "tuning"):
-            self.show_warning("저장 중", "녹음 버퍼를 저장하고 있습니다. 잠시 기다려 주세요.")
+            self.show_warning("저장 중", "녹음 버퍼를 저장하고 있습니다. 잠시 기다리세요.")
         else:
             self.shutdown()

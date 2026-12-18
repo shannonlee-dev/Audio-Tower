@@ -1,7 +1,7 @@
 """Message boxes and file pickers for whichever toolkit is running.
 
 The controller and studio call ``messagebox.showerror(...)`` as they always have. Under the
-Qt app these open the night-map dialogs; elsewhere (the Tk test harness) they go to
+Qt app these open the Mac alerts (qtui.dialogs.Sheet); elsewhere (the Tk test harness) they go to
 tkinter, looked up at call time so tests can patch ``tkinter.messagebox.*``.
 """
 
@@ -27,35 +27,49 @@ def _tk(module: str):
     return importlib.import_module(f"tkinter.{module}")
 
 
+def _detail(detail):
+    """The raw error text, passed on only when there is one (Tk and Qt both call it detail)."""
+    return {"detail": detail} if detail else {}
+
+
 class _MessageBox:
-    def showinfo(self, title, message, parent=None, **_):
+    def showinfo(self, title, message, parent=None, detail="", rows=(), **_):
+        """rows: groups of (key, action) laid out as an aligned grid above the message."""
         if _qt(parent):
             from ..qtui.dialogs import notice
-            return notice(parent, title, message, "info")
-        return _tk("messagebox").showinfo(title, message, parent=parent)
+            return notice(parent, title, message, "info", rows=rows, **_detail(detail))
+        if rows:
+            message = "\n\n".join(["\n".join(f"{key}  {action}" for key, action in group)
+                                    for group in rows] + [message])
+        return _tk("messagebox").showinfo(title, message, parent=parent, **_detail(detail))
 
-    def showwarning(self, title, message, parent=None, **_):
+    def showwarning(self, title, message, parent=None, detail="", **_):
         if _qt(parent):
             from ..qtui.dialogs import notice
-            return notice(parent, title, message, "warning")
-        return _tk("messagebox").showwarning(title, message, parent=parent)
+            return notice(parent, title, message, "warning", **_detail(detail))
+        return _tk("messagebox").showwarning(title, message, parent=parent, **_detail(detail))
 
-    def showerror(self, title, message, parent=None, **_):
+    def showerror(self, title, message, parent=None, detail="", **_):
         if _qt(parent):
             from ..qtui.dialogs import notice
-            return notice(parent, title, message, "error")
-        return _tk("messagebox").showerror(title, message, parent=parent)
+            return notice(parent, title, message, "error", **_detail(detail))
+        return _tk("messagebox").showerror(title, message, parent=parent, **_detail(detail))
 
-    def askyesno(self, title, message, parent=None, **_):
+    def askyesno(self, title, message, parent=None, icon="question", default="yes", yes="예",
+                 no="아니요", **_):
+        """icon "warning" and default "no" (Tk's names) for a question that deletes: the
+        Qt sheet then shows the yellow triangle and makes the no answer its default. yes and
+        no label the answers by their action (휴지통으로 보내기, 취소); True means yes."""
         if _qt(parent):
             from ..qtui.dialogs import ask
-            return ask(parent, title, message, cancel=False)
+            return ask(parent, title, message, cancel=False, kind=icon, default=default,
+                       yes=yes, no=no)
         return _tk("messagebox").askyesno(title, message, parent=parent)
 
-    def askyesnocancel(self, title, message, parent=None, **_):
+    def askyesnocancel(self, title, message, parent=None, icon="question", default="yes", **_):
         if _qt(parent):
             from ..qtui.dialogs import ask
-            return ask(parent, title, message, cancel=True)
+            return ask(parent, title, message, cancel=True, kind=icon, default=default)
         return _tk("messagebox").askyesnocancel(title, message, parent=parent)
 
 

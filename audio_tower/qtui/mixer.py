@@ -1,22 +1,30 @@
-"""The mix window: a studio take and the MR recorded with it, each on its own line.
+"""The mix window: a studio take and the MR recorded with it, each a row of one card.
 
-Per track: volume, mute (M), solo (S) and a waveform on the shared timeline (click to
-seek). Below: the sync nudge for the voice. Export writes the mix as one WAV.
-The voice runs on the green line; the MR came from the browser, so it runs on Chrome's blue.
+Per track: its code (V, MR), volume, 음소거, 솔로 and a waveform on the shared timeline (click to
+seek). Below, in its own group: the sync nudge for the voice. 내보내기 writes the mix as one
+WAV. The voice is drawn in voice green; the MR came from the browser, so it is Chrome's blue.
 """
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QFontMetricsF,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractButton,
     QDialog,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -28,11 +36,14 @@ from ..core.mix import MAX_VOLUME, RATE, SYNC_RANGE_MS, Mix, Player
 from ..core.takes import backing_track
 from ..ui.dialogs import filedialog, messagebox
 from . import theme
-from .kit import pill, set_on
-from .theme import BG, CHROME, FAINT, INK, LINE, PANEL, TEXT, TRACK, VOICE, polish
+from .dialogs import explain
+from .kit import Card, Group, focus_ring, pill, separator, set_on
+from .paths import Code
+from .theme import BG, CHROME, INK, TEXT, TRACK, VOICE, WHITE, polish
 
 MR_COLOR = CHROME
 TRACKS = (("voice", "목소리", VOICE), ("mr", "MR", MR_COLOR))
+CODES = {"voice": "V", "mr": "MR"}
 ROLES = {"voice": "voice", "mr": "chrome"}
 SAVE_DELAY_MS = 600
 TICK_MS = 40
@@ -66,12 +77,12 @@ class Fader(_KeyFocus, QWidget):
         self.value = self.default
         self.scale = scale
         self.setMinimumWidth(length)
-        self.setFixedHeight(round(24 * scale))
+        self.setFixedHeight(round(28 * scale))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def sizeHint(self):
-        return QSize(self.minimumWidth(), round(24 * self.scale))
+        return QSize(self.minimumWidth(), round(28 * self.scale))
 
     def get(self):
         return self.value
@@ -82,7 +93,7 @@ class Fader(_KeyFocus, QWidget):
         self.command(self.value)
 
     def _span(self):
-        pad = round(9 * self.scale)
+        pad = round(12 * self.scale)
         return pad, max(pad + 1, self.width() - pad)
 
     def _x(self, value):
@@ -116,22 +127,39 @@ class Fader(_KeyFocus, QWidget):
             super().keyPressEvent(event)
 
     def paintEvent(self, _event):
+        """A Mac slider: a thin track, the part from origin filled in the track's colour, a
+        white knob with a soft shadow; Apple's focus ring around the knob from the keyboard."""
         s = self.scale
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         middle = self.height() / 2
         left, right = self._span()
-        width = max(4.0, 5 * s)
+        width = max(3.0, 4 * s)
         p.setPen(QPen(QColor(TRACK), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(left, middle), QPointF(right, middle))
         x = self._x(self.value)
         p.setPen(QPen(QColor(self.color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(self._x(self.origin), middle), QPointF(x, middle))
-        r = 8 * s
-        p.setPen(QPen(QColor(VOICE), 2) if self.hasFocus() and self.keyed else Qt.PenStyle.NoPen)
-        p.setBrush(QColor(TEXT))
+        r = 9 * s
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 70))
+        p.drawEllipse(QPointF(x, middle + 1 * s), r + 0.5, r + 0.5)
+        shade = QColor(INK)
+        shade.setAlphaF(.35)
+        p.setPen(QPen(shade, 1))
+        p.setBrush(QColor(WHITE if self.underMouse() else TEXT))
         p.drawEllipse(QPointF(x, middle), r, r)
+        if self.hasFocus() and self.keyed:
+            focus_ring(p, QRectF(x - r - 4, middle - r - 4, 2 * r + 8, 2 * r + 8), r + 4)
         p.end()
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
 
 
 class Waveform(QWidget):
@@ -160,11 +188,14 @@ class Waveform(QWidget):
         p.drawPixmap(0, 0, self._wave[1])
         inset = round(6 * s)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # Playhead: a paper line.
+        # Playhead: a white line with a round head, as a Mac editor draws it.
         length = self.window.mix.length() or 1
         x = inset + min(self.window.player.position / length, 1.0) * (w - 2 * inset)
-        p.setPen(QPen(QColor(TEXT), max(1.5, 2 * s)))
-        p.drawLine(QPointF(x, 4 * s), QPointF(x, h - 4 * s))
+        p.setPen(QPen(QColor(WHITE), max(1.5, 2 * s), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x, 9 * s), QPointF(x, h - 6 * s))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(WHITE))
+        p.drawEllipse(QPointF(x, 7 * s), 3.5 * s, 3.5 * s)
         p.end()
 
     def _render_wave(self, w, h, ratio):
@@ -177,9 +208,9 @@ class Waveform(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(BG))
-        p.drawRoundedRect(QRectF(0, 0, w, h), 8 * s, 8 * s)
+        p.drawRoundedRect(QRectF(0, 0, w, h), 8 * s, 8 * s)  # a well in the card
         gain = self.window.mix.settings.gains()[0 if self.key == "voice" else 1]
-        color = dict((k, c) for k, _, c in TRACKS)[self.key] if gain else FAINT
+        color = dict((k, c) for k, _, c in TRACKS)[self.key] if gain else TRACK
         step = max(2, round(3 * s))
         inset = round(6 * s)
         peaks = self.window.mix.peaks(self.key, max(1, (w - 2 * inset) // step))
@@ -200,13 +231,13 @@ class Waveform(QWidget):
 
 
 class PlayButton(_KeyFocus, QAbstractButton):
-    """The transport: a paper disc with a drawn play triangle or pause bars."""
+    """The transport: a white disc with a drawn play triangle or pause bars in ink."""
 
     def __init__(self, scale, parent=None):
         super().__init__(parent)
         self.scale = scale
         self.playing = False
-        size = round(40 * scale)
+        size = round(36 * scale)
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -234,18 +265,21 @@ class PlayButton(_KeyFocus, QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setPen(QPen(QColor(VOICE), 2) if self.hasFocus() and self.keyed else Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#ffffff" if self.underMouse() else TEXT))
+        if self.hasFocus() and self.keyed:
+            focus_ring(p, QRectF(self.rect()), self.width() / 2)
+            rect = rect.adjusted(3, 3, -3, -3)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(WHITE if self.underMouse() else TEXT))
         p.drawEllipse(rect)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(INK))
         c = rect.center()
         if self.playing:
-            bar_w, bar_h, gap = 4 * s, 14 * s, 3 * s
+            bar_w, bar_h, gap = 3.5 * s, 13 * s, 2.5 * s
             p.drawRoundedRect(QRectF(c.x() - gap - bar_w, c.y() - bar_h / 2, bar_w, bar_h), 1, 1)
             p.drawRoundedRect(QRectF(c.x() + gap, c.y() - bar_h / 2, bar_w, bar_h), 1, 1)
         else:
-            k = 7 * s
+            k = 6.5 * s
             path = QPainterPath(QPointF(c.x() - k * 0.6, c.y() - k))
             path.lineTo(QPointF(c.x() + k, c.y()))
             path.lineTo(QPointF(c.x() - k * 0.6, c.y() + k))
@@ -261,7 +295,7 @@ class _Window(QDialog):
         self.setWindowFlag(Qt.WindowType.Window, True)
         self.setModal(False)
         self.setObjectName("MixWindow")
-        self.setStyleSheet(f"QDialog#MixWindow {{ background: {PANEL}; }}")
+        self.setStyleSheet(f"QDialog#MixWindow {{ background: {BG}; }}")
 
     def title(self):
         return self.windowTitle()
@@ -276,12 +310,18 @@ def clock(frames: int) -> str:
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
-def _small_pill(text, command, s):
+def _toggle(text, command, s):
+    """A bordered Mac push button for 음소거 and 솔로: paper when muted, the track's colour on
+    solo. Its box fits its word and never changes with its state."""
     button = pill(text, command)
-    size = round(30 * s)
-    button.setFixedSize(size, size)
-    button.setStyleSheet(f"QPushButton {{ min-height: {size}px; max-height: {size}px;"
-                         f" border-radius: {size // 2}px; padding: 0; font-size: {round(12 * s)}px; }}")
+    height = round(24 * s)
+    metrics = QFontMetricsF(theme.font(12 * s, "semibold"))
+    width = math.ceil(metrics.horizontalAdvance(text)) + round(20 * s)
+    button.setFixedSize(width, height)
+    button.setStyleSheet(f"QPushButton {{ min-height: {height - 2}px; max-height: {height - 2}px;"
+                         f" padding: 0; font-size: {round(12 * s)}px; font-weight: 600; }}"
+                         f"QPushButton[keyfocus=\"true\"] {{ min-height: {height - 6}px;"
+                         f" max-height: {height - 6}px; padding: 0; }}")
     return button
 
 
@@ -301,7 +341,7 @@ class MixerWindow:
         px = lambda n: round(n * s)  # noqa: E731
 
         self.window = window = _Window(self, parent if isinstance(parent, QWidget) else None)
-        window.setWindowTitle(f"믹스 · {when:%m월 %d일 %H:%M}")
+        window.setWindowTitle(f"믹스 – {when:%m월 %d일 %H:%M}")
         window.resize(px(880), px(440))
         window.setMinimumSize(px(600), px(380))
         self.save_timer = QTimer(window)
@@ -311,100 +351,126 @@ class MixerWindow:
         space.activated.connect(self.toggle)
 
         outer = QVBoxLayout(window)
-        outer.setContentsMargins(px(28), px(22), px(28), px(20))
+        outer.setContentsMargins(px(24), px(18), px(24), px(18))
         outer.setSpacing(0)
         head = QHBoxLayout()
         head.setSpacing(px(12))
         self.play_button = PlayButton(s)
+        self.play_button.setToolTip("재생과 일시정지 (Space)")
         self.play_button.clicked.connect(self.toggle)
         head.addWidget(self.play_button)
         title = QLabel("믹스")
-        polish(title, kind="title")
+        polish(title, kind="heading")
         head.addWidget(title)
+        head.addSpacing(px(4))
         self.time = QLabel("")
-        self.time.setFont(theme.font(15 * s, "semibold", tabular=True))
+        self.time.setFont(theme.font(15 * s, "medium", tabular=True))
         polish(self.time, tone="quiet")
         head.addWidget(self.time)
         head.addStretch(1)
         self.status = QLabel("")
         polish(self.status, tone="quiet", kind="small")
         head.addWidget(self.status)
-        self.export_button = pill("내보내기", self.export, role="paper", on=True)
+        self.export_button = pill("내보내기…", self.export, role="paper", on=True)
+        self.export_button.setToolTip("믹스를 WAV 파일 하나로 저장합니다")
         head.addWidget(self.export_button)
         outer.addLayout(head)
-        outer.addSpacing(px(18))
+        outer.addSpacing(px(16))
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(px(8))
-        grid.setVerticalSpacing(px(10))
-        grid.setColumnStretch(3, 1)
-        self.canvases, self.mute_buttons, self.solo_buttons = {}, {}, {}
+        # The two tracks, rows of one card: code and name, 음소거 and 솔로, the waveform, the volume.
+        tracks = Card(margins=(px(14), px(12), px(16), px(12)), spacing=0)
+        self.canvases, self.mute_buttons, self.solo_buttons, self.codes = {}, {}, {}, {}
         self.volume_scales, self.volume_texts = {}, {}
         for row, (key, label, color) in enumerate(TRACKS):
-            grid.setRowStretch(row, 1)
-            name = QLabel(label)
+            if row:
+                tracks.body.addSpacing(px(10))
+                tracks.body.addWidget(separator())
+                tracks.body.addSpacing(px(10))
+            line = QHBoxLayout()
+            line.setSpacing(px(8))
+            names = QHBoxLayout()
+            names.setSpacing(px(8))
+            # The track's code, as every view names the sound: V for my voice; MR, which came
+            # from the browser, in the apps' blue. Tinted while the track is heard.
+            code = Code(CODES[key], color, size=round(20 * s), name=label)
+            if len(CODES[key]) > 1:
+                code.setFixedWidth(round(28 * s))
+            names.addWidget(code)
+            names.addSpacing(round(28 * s) - code.width())
+            # MR's code is its whole name: the line does not say it twice.
+            name = QLabel("" if label == CODES[key] else label)
             name.setFont(theme.font(13 * s, "semibold"))
-            name.setStyleSheet(f"color: {color};")
-            name.setFixedWidth(px(52))
-            grid.addWidget(name, row, 0)
-            mute = _small_pill("M", lambda k=key: self.toggle_flag(k, "mute"), s)
-            mute.setToolTip("음소거")
-            grid.addWidget(mute, row, 1)
-            solo = _small_pill("S", lambda k=key: self.toggle_flag(k, "solo"), s)
-            solo.setToolTip("솔로")
-            grid.addWidget(solo, row, 2)
+            name.setFixedWidth(px(48))
+            names.addWidget(name)
+            line.addLayout(names)
+            mute = _toggle("음소거", lambda k=key: self.toggle_flag(k, "mute"), s)
+            mute.setToolTip(f"{label} 트랙을 끕니다")
+            mute.setAccessibleName(f"{label} 음소거")
+            line.addWidget(mute)
+            solo = _toggle("솔로", lambda k=key: self.toggle_flag(k, "solo"), s)
+            solo.setToolTip(f"{label} 트랙만 듣습니다")
+            solo.setAccessibleName(f"{label} 솔로")
+            line.addWidget(solo)
+            line.addSpacing(px(6))
             canvas = Waveform(self, key, s)
-            grid.addWidget(canvas, row, 3)
+            canvas.setAccessibleName(f"{label} 파형")
+            line.addWidget(canvas, 1)
+            line.addSpacing(px(10))
             volume = Fader(0, round(MAX_VOLUME * 100),
                            lambda value, k=key: self.volume_changed(k, value), color,
                            px(150), s, default=100, step=5)
-            grid.addWidget(volume, row, 4)
+            volume.setAccessibleName(f"{label} 음량")
+            line.addWidget(volume)
             text = QLabel("")
-            text.setFont(theme.font(13 * s, "semibold", tabular=True))
+            text.setFont(theme.font(13 * s, "medium", tabular=True))
             text.setFixedWidth(px(48))
             text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            grid.addWidget(text, row, 5)
+            line.addWidget(text)
+            tracks.body.addLayout(line, 1)
+            self.codes[key] = code
             self.canvases[key], self.mute_buttons[key], self.solo_buttons[key] = canvas, mute, solo
             self.volume_scales[key], self.volume_texts[key] = volume, text
-        grid.setColumnMinimumWidth(2, px(30) + px(10))
-        outer.addLayout(grid, 1)
-        outer.addSpacing(px(16))
-        rule = QFrame()
-        rule.setFixedHeight(1)
-        rule.setStyleSheet(f"background: {LINE}; border: 0;")
-        outer.addWidget(rule)
-        outer.addSpacing(px(14))
+        outer.addWidget(tracks, 1)
+        outer.addSpacing(px(12))
 
-        sync = QHBoxLayout()
+        # 싱크: the voice nudged against the MR, in its own group.
+        group = Group()
+        sync_row = QWidget()
+        sync = QHBoxLayout(sync_row)
+        sync.setContentsMargins(px(14), px(8), px(16), px(8))
         sync.setSpacing(px(10))
         sync_label = QLabel("싱크")
         sync_label.setFont(theme.font(13 * s, "semibold"))
-        sync_label.setFixedWidth(px(52))
+        sync_label.setFixedWidth(px(48))
         sync.addWidget(sync_label)
         before = QLabel("목소리 앞으로")
-        polish(before, tone="quiet")
+        polish(before, tone="quiet", kind="small")
         sync.addWidget(before)
         self.sync_scale = Fader(-SYNC_RANGE_MS, SYNC_RANGE_MS, self.sync_changed, VOICE,
                                 px(300), s, origin=0, step=5)
+        self.sync_scale.setAccessibleName("싱크")
         sync.addWidget(self.sync_scale, 1)
         after = QLabel("뒤로")
-        polish(after, tone="quiet")
+        polish(after, tone="quiet", kind="small")
         sync.addWidget(after)
         self.sync_text = QLabel("")
-        self.sync_text.setFont(theme.font(13 * s, "semibold", tabular=True))
+        self.sync_text.setFont(theme.font(13 * s, "medium", tabular=True))
         self.sync_text.setFixedWidth(px(64))
         self.sync_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         sync.addWidget(self.sync_text)
-        outer.addLayout(sync)
+        group.list.addWidget(sync_row)
+        group.rows.append(sync_row)
+        outer.addWidget(group)
         # Set the faders once every widget their commands touch exists.
         for key, _, _ in TRACKS:
             self.volume_scales[key].set(round(getattr(self.mix.settings, key) * 100))
         self.sync_scale.set(round(self.mix.settings.sync_ms))
         self.ready = True
-        outer.addSpacing(px(12))
-        hint = QLabel("파형 클릭: 그 위치부터 재생  ·  Space: 재생/일시정지  ·  "
-                      "슬라이더 더블클릭: 기본값  ·  목소리가 늦게 들리면 싱크를 앞으로")
+        outer.addSpacing(px(8))
+        hint = QLabel("파형 클릭: 그 위치부터 재생,   Space: 재생과 일시정지,   "
+                      "슬라이더 더블클릭: 기본값,   목소리가 늦게 들리면 싱크를 앞으로")
         polish(hint, tone="quiet", kind="small")
+        hint.setContentsMargins(px(14), 0, px(14), 0)
         hint.setWordWrap(True)
         outer.addWidget(hint)
 
@@ -428,7 +494,7 @@ class MixerWindow:
         try:
             self.mix.save()
         except OSError:
-            self.status.setText("설정을 저장하지 못했어요")
+            self.status.setText("설정을 저장하지 못했습니다")
 
     def volume_changed(self, key, value):
         percent = int(float(value))
@@ -472,6 +538,8 @@ class MixerWindow:
         canvas._wave = None  # sync, mute or solo changed the displayed waveform
         gain = self.mix.settings.gains()[0 if key == "voice" else 1]
         self.audible[key] = bool(gain)
+        if key in self.codes:
+            self.codes[key].paint(bool(gain))
         canvas.update()
 
     def move_playhead(self):
@@ -505,7 +573,8 @@ class MixerWindow:
         try:
             self.player.play()
         except Exception as exc:
-            messagebox.showerror("재생 실패", str(exc), parent=self.window)
+            text, detail = explain(exc, "출력 장치 연결을 확인하고 다시 재생하세요.")
+            messagebox.showerror("재생 실패", text, parent=self.window, detail=detail)
             return
         self.play_button.set_playing(True)
         self.tick_timer.start()
@@ -519,16 +588,17 @@ class MixerWindow:
             return
         destination = Path(chosen)
         if destination.resolve() in (self.take.resolve(), backing_track(self.take).resolve()):
-            messagebox.showerror("내보내기", "원본 테이크나 MR 파일에는 덮어쓸 수 없어요.\n"
-                                 "다른 이름을 골라 주세요.", parent=self.window)
+            messagebox.showerror("내보내기", "원본 테이크나 MR 파일에는 덮어쓸 수 없습니다.\n"
+                                 "다른 이름을 고르세요.", parent=self.window)
             return
         try:
             self.save()
             self.mix.export(destination)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("내보내기 실패", str(exc), parent=self.window)
+            text, detail = explain(exc, "저장할 폴더와 남은 공간을 확인하고 다시 내보내세요.")
+            messagebox.showerror("내보내기 실패", text, parent=self.window, detail=detail)
             return
-        self.status.setText(f"내보냄 · {destination.name}")
+        self.status.setText(f"내보냄: {destination.name}")
         self.on_exported(destination)
 
     def focus(self):

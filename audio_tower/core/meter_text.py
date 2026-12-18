@@ -10,7 +10,7 @@ def send_level(value, voice, chrome):
     label = db_label(value)
     if value is None or value <= -100:
         return "CABLE Output", label
-    source = "목소리 + Chrome" if voice and chrome else "목소리" if voice else "Chrome"
+    source = "목소리와 Chrome" if voice and chrome else "목소리" if voice else "Chrome"
     return source, label
 
 
@@ -26,4 +26,4 @@ def send_target(value):
         return text, ""
     tone = ("low" if value < SEND_TARGET - SEND_MARGIN else
             "high" if value > SEND_TARGET + SEND_MARGIN else "ok")
-    return text + " · " + {"low": "작음", "ok": "적당", "high": "큼"}[tone], tone
+    return text + ", " + {"low": "작음", "ok": "적당", "high": "큼"}[tone], tone

@@ -40,6 +40,63 @@ def device_title(row):
     return getattr(row, "description", "") or row.name
 
 
+# What the studio's output picker appends to a device's name (platforms' output_choices).
+SAME_DEVICE, DEFAULT_MARK = " (마이크와 같은 장치)", " (기본)"
+# Endpoint words worth shortening once the device's name leads: Main Left/Right -> Main L/R.
+SHORT_WORDS = ((re.compile(r"\bLeft\s*/\s*Right\b", re.I), "L/R"),
+               (re.compile(r"\bFront\s+Left\s*/\s*Front\s+Right\b", re.I), "Front L/R"))
+
+
+def bare_name(label):
+    """An output label without the picker's marks: the Windows endpoint name."""
+    return label.removesuffix(SAME_DEVICE).removesuffix(DEFAULT_MARK)
+
+
+def split_endpoint(name):
+    """Windows writes an endpoint as "Endpoint(Device)", the device name itself sometimes with
+    brackets of its own ("스피커(Realtek(R) Audio)") or cut short with no closing bracket by
+    an old API ("Mic/Line/Inst 1-2(2- MiniFuse 1"). Returns (endpoint, device), device "" when
+    there is none."""
+    name = name.strip()
+    if name.endswith(")"):
+        depth = 0
+        for i in range(len(name) - 1, -1, -1):
+            depth += {")": 1, "(": -1}.get(name[i], 0)
+            if depth == 0:
+                if i == 0:
+                    return name, ""
+                return name[:i].strip(), name[i + 1:-1].strip()
+        return name, ""
+    if "(" in name and name.count("(") > name.count(")"):
+        i = name.rfind("(")
+        return name[:i].strip(), name[i + 1:].strip()
+    return name, ""
+
+
+def device_label(name, title=""):
+    """An output as people name it: the device first, then which of its outputs, shortened.
+    "Main Left/Right(2- MiniFuse 1 Start) (마이크와 같은 장치)" -> "MiniFuse 1 Start (Main L/R)";
+    "헤드폰(JBL Tour Pro 3)" -> "JBL Tour Pro 3 (헤드폰)". title: Windows' own hardware name for
+    it (device_title), when known, leads instead of the name in brackets. VB-CABLE keeps its
+    endpoint names (CABLE Input, CABLE Output): those are what its guides say."""
+    bare = bare_name(name or "")
+    if bare.casefold().startswith(("cable input", "cable output", "cable in 16")):
+        return bare
+    endpoint, device = split_endpoint(bare)
+    device = re.sub(r"^\d+-\s*", "", device)
+    first = (title or device).strip()
+    if not first:
+        return bare
+    if not device and not title:
+        return bare
+    rest = endpoint
+    for pattern, short in SHORT_WORDS:
+        rest = pattern.sub(short, rest)
+    if not rest or rest.casefold() == first.casefold() or rest.casefold() in first.casefold():
+        return first
+    return f"{first} ({rest})"
+
+
 @dataclass(frozen=True)
 class Output:
     """One output endpoint as the map draws it."""
@@ -88,7 +145,7 @@ def default_monitor_target(name, choices):
     if not name or is_cable(name) or re.search(r"\bMiniFuse\s*1\b", name, re.I):
         return None
     return next((label for _, label in choices
-                 if label.removesuffix(" (마이크와 같은 장치)").removesuffix(" (기본)") == name), None)
+                 if bare_name(label) == name), None)
 
 
 def map_output(state, selected, available, default, monitoring):

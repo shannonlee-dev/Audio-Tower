@@ -44,7 +44,7 @@ def chrome_window():
 
     user.EnumWindows(visit, 0)
     if not found:
-        raise OSError("Chrome 창을 먼저 열고 다시 켜 주세요.")
+        raise OSError("Chrome 창을 먼저 열고 다시 켜세요.")
     return found[0]
 
 

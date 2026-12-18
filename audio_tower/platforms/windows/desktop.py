@@ -72,7 +72,7 @@ def microphone_access_issue() -> str | None:
             return (
                 f"Windows에서 ‘{setting}’이 꺼져 있습니다.\n\n"
                 "설정 → 개인 정보 및 보안(Windows 10: 개인 정보) → 마이크에서\n"
-                f"‘{setting}’을 켠 뒤 다시 녹음 시작을 눌러 주세요.\n\n"
+                f"‘{setting}’을 켠 뒤 다시 녹음 시작을 누르세요.\n\n"
                 "장치 목록이 보여도 이 설정이 꺼져 있으면 녹음할 수 없습니다."
             )
     return None
@@ -152,15 +152,16 @@ def recycle_file(path: Path) -> None:
         capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW,
     )
     if result.returncode or path.exists():
-        raise OSError('휴지통으로 이동하지 못했습니다. 파일 사용 여부와 접근 권한을 확인해 주세요.')
+        raise OSError('휴지통으로 이동하지 못했습니다. 파일 사용 여부와 접근 권한을 확인하세요.')
 
 
 def dark_frame(window) -> None:
-    """Paint the Windows title bar in the night-map ground instead of a white band."""
+    """Paint the Windows title bar in the window ground (#1c1c1e, the toolbar's) instead of a
+    white band."""
 
     hwnd = ctypes.c_void_p(int(window.winId()))
     dwm = ctypes.windll.dwmapi
     on = ctypes.c_int(1)
     dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4)  # DWMWA_USE_IMMERSIVE_DARK_MODE
-    ground = ctypes.c_uint(0x001C1816)  # COLORREF 0x00BBGGRR of #16181c
+    ground = ctypes.c_uint(0x001E1C1C)  # COLORREF 0x00BBGGRR of #1c1c1e
     dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(ground), 4)  # DWMWA_CAPTION_COLOR (Win 11)

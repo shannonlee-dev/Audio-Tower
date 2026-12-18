@@ -27,11 +27,11 @@ def describe_pitch(hz: float):
     midi = round(exact)
     cents = round((exact - midi) * 100)
     if abs(cents) <= 10:
-        advice = "정확해요"
+        advice = "정확합니다"
     elif cents > 0:
-        advice = "조금 높아요" if cents <= 25 else "높아요"
+        advice = "조금 높습니다" if cents <= 25 else "높습니다"
     else:
-        advice = "조금 낮아요" if cents >= -25 else "낮아요"
+        advice = "조금 낮습니다" if cents >= -25 else "낮습니다"
     return {"midi": midi, "exact": exact, "label": note_label(midi), "letter": letter_name(midi),
             "hz": hz, "cents": cents, "advice": advice}
 
@@ -54,7 +54,7 @@ def scale_notes(key) -> str:
         spelled.append(letters[letter] + {0: "", 1: "#", 2: "##", 11: "b", 10: "bb"}[shift])
     notes = " ".join(spelled)
     twin = f"{NOTE_NAMES[major]} Major" if minor else f"{NOTE_NAMES[(major + 9) % 12]} Minor"
-    return f"{notes}  ·  {twin}와 같은 음"
+    return f"{notes} ({twin}와 같은 음)"
 
 
 def notes_name(major_tonic: int) -> str:

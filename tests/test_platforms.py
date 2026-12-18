@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(mac.desktop, 'desktop_fo
     row = studio.view.listen_row
     buttons = list(studio.view.listen_buttons.values())
     assert all(row.rect().contains(b.geometry()) for b in buttons)
-    assert all(a.geometry().right() < b.x() for a, b in zip(buttons, buttons[1:]))
+    assert not any(a.geometry().intersects(b.geometry()) for i, a in enumerate(buttons) for b in buttons[i + 1:])
     assert studio.console is None and not studio.native_audio
     assert not studio.view.both_button.isVisible()
     studio.view.show_level(.9, -21.5, True)

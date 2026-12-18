@@ -30,6 +30,12 @@ def audio_host():
     return AudioHost()
 
 
+def app_identity(key):
+    """The program behind an audio session key: its exe path and display name, or None."""
+    from .apps import identify
+    return identify(key)
+
+
 def cable_output(audio):
     from .stereo import cable_output as find
     return find(audio)
