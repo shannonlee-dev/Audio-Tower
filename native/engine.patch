@@ -1,3 +1,172 @@
+--- a/api/ta_tune.cpp
++++ b/api/ta_tune.cpp
+@@ -5,12 +5,14 @@
+ #include <new>
+ 
+ #include "dsp/classic_tune.h"
++#include "dsp/grip_tune.h"
+ #include "dsp/hard_tune.h"
+ #include "dsp/vocal_chain.h"
+ 
+ struct ta_tuner {
+-    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
++    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), grip(rate), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
+     ta::HardTune tune;       // engine 0 (VER1)
++    ta::GripTune grip;
+     ta::ClassicTune classic;  // engine 1
+     ta::VocalChain chain;     // engine 2 (mode3), level 1 = ON by default
+     ta::VocalChain mix;       // mode3's chain without its tuner, after engines 0/1 (version 11)
+@@ -38,21 +40,27 @@
+         runEngine(x, y, n);
+     }
+     void runEngine(const float* x, float* y, std::size_t n) {
+-        if (engine == 2) chain.process(x, y, n);
++        if (engine >= 3) grip.process(x, y, n);
++        else if (engine == 2) chain.process(x, y, n);
+         else if (engine == 1) classic.process(x, y, n);
+         else tune.process(x, y, n);
+         if (mixing()) mix.process(y, y, n);
+     }
+     // A tuning mode3 chain already is the mix.
+-    bool mixing() const { return mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
++    bool mixing() const { return engine != ta::Clean && mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
++    // VER8 (engine Stage) always mixes with the STAGE preset (level 3) of the chain.
++    void syncMix() {
++        if (mixLevel > 0) mix.setLevel(engine == ta::Stage ? 3 : mixLevel);
++    }
+     const ta::TuneState& state() const {
++        if (engine >= 3) return grip.state();
+         return engine == 2 ? chain.state() : engine == 1 ? classic.state() : tune.state();
+     }
+     std::int64_t latency() const {
+-        return (engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
++        return (engine >= 3 ? grip.latency() : engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
+                (mixing() ? mix.latency() : 0);
+     }
+-    int keyTonic() const { return engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
++    int keyTonic() const { return engine >= 3 ? grip.keyTonic() : engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
+ };
+ 
+ namespace {
+@@ -70,7 +78,7 @@
+ 
+ extern "C" {
+ 
+-int ta_version(void) { return 13; }
++int ta_version(void) { return 20; }
+ 
+ ta_tuner* ta_create(double sample_rate) {
+     if (!(sample_rate >= 8000 && sample_rate <= 192000)) return nullptr;
+@@ -87,6 +95,7 @@
+     if (!t) return;
+     t->tune.reset();
+     t->classic.reset();
++    t->grip.reset();
+     t->chain.reset();
+     t->mix.reset();
+     t->gate.reset();
+@@ -97,6 +106,7 @@
+     if (!t) return;
+     t->tune.setOutOfKey(on != 0);
+     t->classic.setOutOfKey(on != 0);
++    t->grip.setOutOfKey(on != 0);
+     t->chain.setOutOfKey(on != 0);
+ }
+ 
+@@ -104,17 +114,20 @@
+     if (!t) return;
+     t->tune.setKey(tonic, minor != 0);
+     t->classic.setKey(tonic, minor != 0);
++    t->grip.setKey(tonic, minor != 0);
+     t->chain.setKey(tonic, minor != 0);
+ }
+ int32_t ta_key(const ta_tuner* t) { return t ? t->keyTonic() : -1; }
+ 
+ void ta_set_engine(ta_tuner* t, int32_t engine) {
+-    if (!t || engine < 0 || engine > 2 || engine == t->engine) return;
++    if (!t || engine < 0 || engine > 6 || engine == t->engine) return;
+     t->engine = engine;
+     t->gate.reset();
+-    if (engine == 2) t->chain.reset();
++    if (engine >= 3) t->grip.select(engine);
++    else if (engine == 2) t->chain.reset();
+     else if (engine == 1) t->classic.reset();
+     else t->tune.reset();
++    t->syncMix();
+ }
+ 
+ void ta_set_level(ta_tuner* t, int32_t level) {
+@@ -130,7 +143,7 @@
+ void ta_set_mix(ta_tuner* t, int32_t level) {
+     if (!t || level < 0 || level > 2) return;
+     t->mixLevel = level;
+-    if (level) t->mix.setLevel(level);
++    t->syncMix();
+ }
+ 
+ void ta_set_gate(ta_tuner* t, int32_t on) {
+@@ -238,7 +251,7 @@
+     }
+     cfg.mode = exclusive_input ? ta::win::Mode::Exclusive : ta::win::Mode::Shared;
+     cfg.separateOutputMode = true;
+-    cfg.outputMode = ta::win::Mode::Shared;
++    cfg.outputMode = ta::win::Mode::SharedLowLatency;
+     cfg.gain = mirror_name ? 0.0f : 1.0f;  // configure tuning before unmuting both outputs
+     cfg.tuner = true;
+     auto engine = std::make_unique<ta::win::Engine>();
+@@ -283,7 +296,7 @@
+ 
+ void ta_monitor_set_engine(int32_t engine) {
+     std::lock_guard<std::mutex> lock(g_lock);
+-    if (g_engine && engine >= 0 && engine <= 2) g_engine->setEngine(engine);
++    if (g_engine && engine >= 0 && engine <= 6) g_engine->setEngine(engine);
+ }
+ 
+ void ta_monitor_set_gate(int32_t on) {
+--- a/api/ta_tune.h
++++ b/api/ta_tune.h
+@@ -1,4 +1,6 @@
+ // C ABI for embedding the tune DSP (e.g. Python ctypes in Audio Tower).
++// Version 20. Versions 14-20 come from Audio Tower's native/engine.patch on top of this
++// repository (see Audio Tower docs/architecture.md).
+ #pragma once
+ #include <stdint.h>
+ 
+@@ -37,7 +39,12 @@
+ 
+ /* ---- Engine selection (version >= 6) ---------------------------------------------
+  * 0 = VER1 tune (default; unchanged), 1 = Classic (smoothed retune toward the note),
+- * 2 = mode3 vocal chain (version >= 7, see below).
++ * 2 = mode3 vocal chain (version >= 7, see below), 3 = Grip (VER5), 4 = Glide (VER7),
++ * 5 = Clean (VER9, never mixed) (versions 14-19), 6 = Stage (VER8, version >= 20: Grip's
++ * pitch processing; with a mix, the chain's STAGE preset - see Mix below).
++ * Version 20: without a manual key (tonic -1) engines 3, 5 and 6 use the key found in the
++ * singing (chromatic until it is found; ta_key reports it); Glide (4) stays chromatic. With
++ * a manual key they tune exactly as in version 19.
+  * ta_process_*, ta_latency, ta_state and ta_key follow the selected engine; ta_set_key
+  * applies to all; ta_set_strength only affects engine 0 (Classic uses its parameters).
+  * Selecting a different engine starts it from a reset state. Unknown values are ignored. */
+@@ -175,13 +182,17 @@
+ 
+ /* ---- Mix (version >= 11) ------------------------------------------------------------
+  * mode3's chain without its tuner - cleanup, AutoLevel, EQ, compressors, saturation,
+- * reverb (+ delay at 2), limiter - after the tuned voice of engines 0 and 1, or after the
+- * plain voice of mode3 at level 0. Level 0 = no mix (default), 1 = ON, 2 = MAX. A tuning
++ * reverb (versions 11-19: + delay at 2), limiter - after the tuned voice of engines 0 and 1,
++ * or after the plain voice of mode3 at level 0. Level 0 = no mix (default), 1 = ON, 2 = MAX. A tuning
+  * mode3 chain (engine 2, level > 0) is the mix already: nothing is added. Adds 51 frames
+  * at 48 kHz to ta_latency / the monitor's tuner latency; ta_set_level_hint also starts
+  * its AutoLevel. A file render feeds zeros after the take for the reverb tail, as for
+  * mode3. The live monitor applies it to what is heard: the tuned voice while a level is
+- * on, else the dry voice. */
++ * on, else the dry voice.
++ * Version 20: with engine 6 (Stage) any mix level > 0 uses the chain's STAGE preset
++ * instead: a tone EQ and a small, long, dark room (T60 ~2.3 s, ~19 dB under the voice,
++ * LPF 5.5 kHz). The mix has no delay at any level any more (level 2 had one up to version
++ * 19); otherwise levels 1 and 2 are unchanged. mode3 itself (engine 2) keeps its MAX delay. */
+ TA_API void ta_set_mix(ta_tuner* t, int32_t level);
+ TA_API void ta_monitor_set_mix(int32_t level);
+ 
 --- a/dsp/classic_tune.h
 +++ b/dsp/classic_tune.h
 @@ -204,7 +204,9 @@
@@ -38,7 +207,7 @@
      EngineSwitch(HardTune& hard, ClassicTune& classic, double rate, std::size_t maxFrames)
          : hard_(hard),
            classic_(classic),
-+          grip_{GripTune(rate, 3), GripTune(rate, 4), GripTune(rate, 5)},
++          grip_{GripTune(rate, Grip), GripTune(rate, Glide), GripTune(rate, Clean), GripTune(rate, Stage)},
            fadeLen_(std::max<std::int64_t>(1, std::lround(rate * 0.005))),
            pos_(fadeLen_),
            fade_(std::max<std::size_t>(1, maxFrames), 0.0f) {}
@@ -50,12 +219,12 @@
      int engine() const { return engine_; }
  
 -    // 0 = HardTune, 1 = ClassicTune, 2 = VocalChain (if given); other values and the
-+    // 0 = HardTune, 1 = ClassicTune, 2 = VocalChain, 3..5 = Grip family (if given); other values and the
++    // 0 = HardTune, 1 = ClassicTune, 2 = VocalChain, 3..6 = Grip family (if given); other values and the
      // current engine are ignored.
      void select(int engine) {
 -        if (engine < 0 || engine > (chain_ ? 2 : 1) || engine == engine_) return;
 -        if (engine == 2) chain_->resetKeepLevel();
-+        if (engine < 0 || engine > (chain_ ? 5 : 1) || engine == engine_) return;
++        if (engine < 0 || engine > (chain_ ? 6 : 1) || engine == engine_) return;
 +        if (engine >= 3) grip_[engine-3].reset();
 +        else if (engine == 2) chain_->resetKeepLevel();
          else if (engine == 1) classic_.reset();
@@ -88,118 +257,451 @@
  
      HardTune& hard_;
      ClassicTune& classic_;
-+    std::array<GripTune, 3> grip_;
++    std::array<GripTune, 4> grip_;
      VocalChain* chain_ = nullptr;
      int engine_ = 0, from_ = 0;
      std::int64_t fadeLen_, pos_;
---- a/api/ta_tune.cpp
-+++ b/api/ta_tune.cpp
-@@ -5,12 +5,14 @@
- #include <new>
+--- a/dsp/vocal_chain.h
++++ b/dsp/vocal_chain.h
+@@ -7,12 +7,16 @@
+ //   send: dry -> de-esser -> reverb (15 ms pre-delay, diffusers, 8-line FDN, 0.9 s, return
+ //         HPF 250 Hz / LPF 7 kHz) at -14 dB
+ //         (+ MAX: 250 ms delay, 20 % feedback, HPF 300 Hz / LPF 5 kHz in the loop, ducked
+-//          by the dry voice, at -18 dB)
++//          by the dry voice, at -18 dB - version 20: only with the tuner, i.e. mode3 itself;
++//          a tune-less chain, the mix after the other engines, has no delay at any level)
+ //   dry + returns -> fixed make-up gain -> limiter (1 ms look-ahead, -1 dBFS)
++//   Level 3 = STAGE (VER8, C API v20): a tone EQ after the additive EQ and its own space -
++//   a small, long (T60 2.3 s), dark reverb at -19 dB, no delay (see kStageRoom). Levels 1
++//   and 2 are bit-identical to version 19, except that a tune-less chain lost MAX's delay.
+ //
+ // All preset values live in VocalChain::preset() and the constants below.
+ //
+-// Levels: 1 = ON (natural), 2 = MAX (instant tune, more leveling, delay), 0 = off: the output
++// Levels: 1 = ON (natural), 2 = MAX (instant tune, more leveling, delay with the tuner), 3 = STAGE, 0 = off: the output
+ // is the input delayed by latency(), bit for bit. The chain keeps running at level 0 (the
+ // AutoLevel and the expander's noise floor stay current), and a change between off and on
+ // crossfades over 5 ms. ON <-> MAX ramps the delay send and the make-up gain over 5 ms;
+@@ -49,36 +53,56 @@
  
- #include "dsp/classic_tune.h"
-+#include "dsp/grip_tune.h"
- #include "dsp/hard_tune.h"
- #include "dsp/vocal_chain.h"
+ namespace fx {
  
- struct ta_tuner {
--    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
-+    ta_tuner(double rate, bool lowLatency) : tune(rate, lowLatency), grip(rate), classic(rate), chain(rate), mix(rate, false), gate(rate) {}
-     ta::HardTune tune;       // engine 0 (VER1)
-+    ta::GripTune grip;
-     ta::ClassicTune classic;  // engine 1
-     ta::VocalChain chain;     // engine 2 (mode3), level 1 = ON by default
-     ta::VocalChain mix;       // mode3's chain without its tuner, after engines 0/1 (version 11)
-@@ -38,7 +40,8 @@
-         runEngine(x, y, n);
++// New coefficients for a running biquad, same state (no reset, no allocation).
++inline void retune(Biquad& f, Biquad g) {
++    g.z1 = f.z1;
++    g.z2 = f.z2;
++    f = g;
++}
++
+ // Plate/room reverb for the send: pre-delay -> 4 series Schroeder allpass diffusers ->
+ // 8-line feedback delay network (Hadamard feedback, per-line gain for the decay time, a
+ // one-pole low-pass in each loop so highs die sooner) -> return HPF / LPF.
+ // Normalised so a steady broadband input comes back at about the same energy before the
+ // return filters; the chain sets the wet level.
++// The delay lines are fixed; decay, pre-delay (up to kMaxPredelaySec), loop damping and the
++// return filters are set per preset by setSpace(), which does not allocate.
+ class FdnReverb {
+ public:
+     static constexpr int kLines = 8;
+     static constexpr double kLineMs[kLines] = {31.3, 37.9, 41.7, 47.3, 53.9, 59.3, 67.1, 73.7};
+     static constexpr double kDiffuserMs[4] = {4.7, 3.6, 12.7, 9.3};
+     static constexpr double kDiffuserGain = 0.6;
+-    static constexpr double kDampHz = 9000.0;  // loop low-pass: highs decay faster
++    static constexpr double kMaxPredelaySec = 0.050;
++
++    FdnReverb(double rate, double decaySec, double predelaySec, double returnHpHz, double returnLpHz,
++              double dampHz = 9000.0)
++        : rate_(rate),
++          pre_(static_cast<std::size_t>(std::max(1L, std::lround(kMaxPredelaySec * rate))), 0.0f) {
++        for (int i = 0; i < kLines; ++i)
++            line_[i].assign(static_cast<std::size_t>(std::max(1L, std::lround(kLineMs[i] * 0.001 * rate))), 0.0f);
++        for (int i = 0; i < 4; ++i)
++            diff_[i].assign(static_cast<std::size_t>(std::max(1L, std::lround(kDiffuserMs[i] * 0.001 * rate))), 0.0f);
++        setSpace(decaySec, predelaySec, returnHpHz, returnLpHz, dampHz);
++        reset();
++    }
+ 
+-    FdnReverb(double rate, double decaySec, double predelaySec, double returnHpHz, double returnLpHz)
+-        : pre_(static_cast<std::size_t>(std::max(1L, std::lround(predelaySec * rate)))),
+-          damp_(std::exp(-2 * kPi * kDampHz / rate)),
+-          hp_(Biquad::highpass(rate, returnHpHz, 0.70710678)),
+-          lp_(Biquad::lowpass(rate, returnLpHz, 0.70710678)) {
++    // Real-time safe. Filter states and delay contents are kept (a tail rings on with the
++    // new settings).
++    void setSpace(double decaySec, double predelaySec, double returnHpHz, double returnLpHz, double dampHz) {
++        preLen_ = static_cast<std::size_t>(std::clamp(std::lround(predelaySec * rate_), 1L, static_cast<long>(pre_.size())));
++        if (prePos_ >= preLen_) prePos_ = 0;
++        damp_ = std::exp(-2 * kPi * dampHz / rate_);
+         double g2 = 0;
+         for (int i = 0; i < kLines; ++i) {
+-            line_[i].assign(static_cast<std::size_t>(std::max(1L, std::lround(kLineMs[i] * 0.001 * rate))), 0.0f);
+-            gain_[i] = std::pow(10.0, -3.0 * static_cast<double>(line_[i].size()) / (decaySec * rate));
++            gain_[i] = std::pow(10.0, -3.0 * static_cast<double>(line_[i].size()) / (decaySec * rate_));
+             g2 += gain_[i] * gain_[i] / kLines;
+         }
+-        for (int i = 0; i < 4; ++i)
+-            diff_[i].assign(static_cast<std::size_t>(std::max(1L, std::lround(kDiffuserMs[i] * 0.001 * rate))), 0.0f);
+         // Energy of the network's response to a unit input ~ 1 / (8 (1 - g^2)) with the
+         // +-1/sqrt(8) input and output taps; this scale brings it to ~1.
+         outScale_ = std::sqrt(8.0 * (1.0 - g2));
+-        reset();
++        retune(hp_, Biquad::highpass(rate_, returnHpHz, 0.70710678));
++        retune(lp_, Biquad::lowpass(rate_, returnLpHz, 0.70710678));
      }
-     void runEngine(const float* x, float* y, std::size_t n) {
--        if (engine == 2) chain.process(x, y, n);
-+        if (engine >= 3) grip.process(x, y, n);
-+        else if (engine == 2) chain.process(x, y, n);
-         else if (engine == 1) classic.process(x, y, n);
-         else tune.process(x, y, n);
-         if (mixing()) mix.process(y, y, n);
-@@ -46,13 +49,14 @@
-     // A tuning mode3 chain already is the mix.
--    bool mixing() const { return mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
-+    bool mixing() const { return engine != ta::Clean && mixLevel > 0 && !(engine == 2 && chain.level() > 0); }
-     const ta::TuneState& state() const {
-+        if (engine >= 3) return grip.state();
-         return engine == 2 ? chain.state() : engine == 1 ? classic.state() : tune.state();
-     }
-     std::int64_t latency() const {
--        return (engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
-+        return (engine >= 3 ? grip.latency() : engine == 2 ? chain.latency() : engine == 1 ? classic.latency() : tune.latency()) +
-                (mixing() ? mix.latency() : 0);
-     }
--    int keyTonic() const { return engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
-+    int keyTonic() const { return engine >= 3 ? grip.keyTonic() : engine == 2 ? chain.keyTonic() : engine == 1 ? classic.keyTonic() : tune.keyTonic(); }
+ 
+     void reset() {
+@@ -101,7 +125,7 @@
+         // Pre-delay.
+         double v = pre_[prePos_];
+         pre_[prePos_] = static_cast<float>(x);
+-        if (++prePos_ == pre_.size()) prePos_ = 0;
++        if (++prePos_ >= preLen_) prePos_ = 0;
+         // Diffusers: w = v + g w[n-M], out = w[n-M] - g w.
+         for (int i = 0; i < 4; ++i) {
+             const double z = diff_[i][diffPos_[i]];
+@@ -136,28 +160,39 @@
+ private:
+     static constexpr double kTap = 0.35355339059327373;  // 1 / sqrt(8)
+ 
++    double rate_;
+     std::vector<float> pre_;
+-    std::size_t prePos_ = 0;
++    std::size_t preLen_ = 1, prePos_ = 0;
+     std::array<std::vector<float>, 4> diff_;
+     std::array<std::size_t, 4> diffPos_{};
+     std::array<std::vector<float>, kLines> line_;
+     std::array<std::size_t, kLines> linePos_{};
+     std::array<double, kLines> gain_{}, lpf_{};
+-    double damp_, outScale_ = 1;
++    double damp_ = 0, outScale_ = 1;
+     Biquad hp_, lp_;
  };
  
- namespace {
-@@ -70,7 +74,7 @@
+-// Feedback delay for the send: a fixed delay line; each repeat passes the loop HPF/LPF
+-// (so repeats get thinner and darker) and is fed back with `feedback`. Returns the echo.
++// Feedback delay for the send: a delay line (up to kMaxSec); each repeat passes the loop
++// HPF/LPF (so repeats get thinner and darker) and is fed back with `feedback`. Returns the
++// echo. setParams() does not allocate.
+ class SendDelay {
+ public:
++    static constexpr double kMaxSec = 0.5;
++
+     SendDelay(double rate, double seconds, double feedback, double hpHz, double lpHz)
+-        : buf_(static_cast<std::size_t>(std::max(1L, std::lround(seconds * rate))), 0.0f),
+-          fb_(feedback),
+-          hp_(Biquad::highpass(rate, hpHz, 0.70710678)),
+-          lp_(Biquad::lowpass(rate, lpHz, 0.70710678)) {}
++        : rate_(rate), buf_(static_cast<std::size_t>(std::max(1L, std::lround(kMaxSec * rate))), 0.0f) {
++        setParams(seconds, feedback, hpHz, lpHz);
++    }
  
- extern "C" {
+-    std::size_t delaySamples() const { return buf_.size(); }
++    std::size_t delaySamples() const { return len_; }
++
++    void setParams(double seconds, double feedback, double hpHz, double lpHz) {
++        len_ = static_cast<std::size_t>(std::clamp(std::lround(seconds * rate_), 1L, static_cast<long>(buf_.size())));
++        if (pos_ >= len_) pos_ = 0;
++        fb_ = feedback;
++        retune(hp_, Biquad::highpass(rate_, hpHz, 0.70710678));
++        retune(lp_, Biquad::lowpass(rate_, lpHz, 0.70710678));
++    }
  
--int ta_version(void) { return 13; }
-+int ta_version(void) { return 19; }
+     void reset() {
+         std::fill(buf_.begin(), buf_.end(), 0.0f);
+@@ -169,14 +204,15 @@
+     double tick(double x) {
+         const double echo = lp_.run(hp_.run(buf_[pos_]));
+         buf_[pos_] = static_cast<float>(flush(x + fb_ * echo));
+-        if (++pos_ == buf_.size()) pos_ = 0;
++        if (++pos_ >= len_) pos_ = 0;
+         return echo;
+     }
  
- ta_tuner* ta_create(double sample_rate) {
-     if (!(sample_rate >= 8000 && sample_rate <= 192000)) return nullptr;
-@@ -87,6 +91,7 @@
-     if (!t) return;
-     t->tune.reset();
-     t->classic.reset();
-+    t->grip.reset();
-     t->chain.reset();
-     t->mix.reset();
-     t->gate.reset();
-@@ -97,6 +102,7 @@
-     if (!t) return;
-     t->tune.setOutOfKey(on != 0);
-     t->classic.setOutOfKey(on != 0);
-+    t->grip.setOutOfKey(on != 0);
-     t->chain.setOutOfKey(on != 0);
- }
+ private:
++    double rate_;
+     std::vector<float> buf_;
+-    std::size_t pos_ = 0;
+-    double fb_;
++    std::size_t len_ = 1, pos_ = 0;
++    double fb_ = 0;
+     Biquad hp_, lp_;
+ };
  
-@@ -104,15 +110,17 @@
-     if (!t) return;
-     t->tune.setKey(tonic, minor != 0);
-     t->classic.setKey(tonic, minor != 0);
-+    t->grip.setKey(tonic, minor != 0);
-     t->chain.setKey(tonic, minor != 0);
- }
- int32_t ta_key(const ta_tuner* t) { return t ? t->keyTonic() : -1; }
+@@ -184,17 +220,65 @@
  
- void ta_set_engine(ta_tuner* t, int32_t engine) {
--    if (!t || engine < 0 || engine > 2 || engine == t->engine) return;
-+    if (!t || engine < 0 || engine > 5 || engine == t->engine) return;
-     t->engine = engine;
-     t->gate.reset();
--    if (engine == 2) t->chain.reset();
-+    if (engine >= 3) t->grip.select(engine);
-+    else if (engine == 2) t->chain.reset();
-     else if (engine == 1) t->classic.reset();
-     else t->tune.reset();
- }
-@@ -239,6 +247,6 @@
-     cfg.mode = exclusive_input ? ta::win::Mode::Exclusive : ta::win::Mode::Shared;
-     cfg.separateOutputMode = true;
--    cfg.outputMode = ta::win::Mode::Shared;
-+    cfg.outputMode = ta::win::Mode::SharedLowLatency;
-     cfg.gain = mirror_name ? 0.0f : 1.0f;  // configure tuning before unmuting both outputs
-     cfg.tuner = true;
-     auto engine = std::make_unique<ta::win::Engine>();
-@@ -283,7 +291,7 @@
+ class VocalChain {
+ public:
+-    // Per-level settings (level 1 = ON, 2 = MAX).
++    // Send space of one preset: the reverb and the (optional) delay.
++    struct Space {
++        double reverbDecaySec;     // T60 of the FDN
++        double reverbPredelaySec;  // <= fx::FdnReverb::kMaxPredelaySec
++        double reverbWetDb;        // reverb return level against the dry voice
++        double reverbHpHz, reverbLpHz, reverbDampHz;  // return filters, loop damping
++        bool delay;                // delay send on (MAX, and only with the tuner)
++        double delaySec, delayFeedback, delayHpHz, delayLpHz, delayWetDb;
++        // Ducking of the delay return by the dry voice: the dry level (power, attack /
++        // release) above the threshold ducks `slope` dB per dB, at most `max` dB.
++        double duckThresholdDb, duckSlope, duckMaxDb, duckAttackSec, duckReleaseSec;
++    };
++
++    // One tone band after the additive EQ (kind 0 = off: exact pass-through).
++    struct ToneBand {
++        int kind;  // 0 = off, 1 = peak, 2 = low shelf, 3 = high shelf
++        double hz, q, gainDb;
++    };
++    static constexpr int kToneBands = 4;
++
++    // Per-level settings (level 1 = ON, 2 = MAX, 3 = STAGE).
+     struct Preset {
+         ClassicParams tune;
+         double levelerGrDb;  // LA-2A target gain reduction
+-        bool delay;          // 250 ms delay send
+         double makeupDb;     // fixed output gain before the limiter
++        Space space;
++        std::array<ToneBand, kToneBands> tone;
+     };
  
- void ta_monitor_set_engine(int32_t engine) {
-     std::lock_guard<std::mutex> lock(g_lock);
--    if (g_engine && engine >= 0 && engine <= 2) g_engine->setEngine(engine);
-+    if (g_engine && engine >= 0 && engine <= 5) g_engine->setEngine(engine);
- }
++    // ON / MAX (unchanged since version 11): plate 0.9 s at -14 dB, return HPF 250 Hz /
++    // LPF 7 kHz; MAX adds a 250 ms delay, 20 % feedback, HPF 300 Hz / LPF 5 kHz in the loop,
++    // at -18 dB. Its ducking (before make-up, where a voice sits near -25 dBFS RMS): above
++    // -38 dBFS 1 dB per dB, at most 8 dB, 10 ms attack, 60 ms release - full while singing,
++    // released ~0.1 s into a gap. Version 20: the delay only plays with the tuner (mode3,
++    // VER3); a tune-less chain (the mix) drops it - see applyLevel().
++    static constexpr Space kPlate{0.9, 0.015, -14.0, 250.0, 7000.0, 9000.0,
++                                  false, 0.250, 0.20, 300.0, 5000.0, -18.0,
++                                  -38.0, 1.0, 8.0, 0.010, 0.060};
++    // STAGE (VER8, C API v20): the reference's small, long, dark room - the tail starts
++    // about 20 dB under the dry voice and decays at ~26 dB/s (T60 ~2.3 s), its return
++    // rolled off above 5.5 kHz. No delay (the reference has no audible echo); the unused
++    // delay fields are ON's.
++    static constexpr Space kStageRoom{2.1, 0.020, -19.0, 250.0, 5500.0, 6000.0,
++                                      false, kPlate.delaySec, kPlate.delayFeedback, kPlate.delayHpHz,
++                                      kPlate.delayLpHz, kPlate.delayWetDb, kPlate.duckThresholdDb,
++                                      kPlate.duckSlope, kPlate.duckMaxDb, kPlate.duckAttackSec,
++                                      kPlate.duckReleaseSec};
++
++    // STAGE tone, fitted to the reference singer's long-term spectrum (relative to 1 kHz)
++    // from the mix of real dry takes: less boom below 160 Hz, low-mid body at 320 Hz, less
++    // box at 820 Hz, presence at 2.4 kHz. About half the measured difference per band.
++    static constexpr std::array<ToneBand, kToneBands> kStageTone{{
++        {2, 160.0, 0.70710678, -6.0}, {1, 320.0, 1.1, 3.5}, {1, 820.0, 1.4, -3.0}, {1, 2400.0, 0.8, 3.5}}};
++    static constexpr double kStageMakeupDb = -0.7;
++
+     static Preset preset(int level) {
+         Preset p{};
+-        if (level >= 2) {  // MAX: instant tune (old VER3 MAX), more leveling, delay
++        p.space = kPlate;
++        if (level >= 2) {  // MAX / STAGE: instant tune (old VER3 MAX), more leveling
+             p.tune.retuneMs = 0;
+             p.tune.humanize = 0;
+             p.tune.flex = 0;
+@@ -202,7 +286,6 @@
+             p.tune.eps = 0.10f;
+             p.tune.ignoreVibrato = false;
+             p.levelerGrDb = 5.0;
+-            p.delay = true;
+             p.makeupDb = kMakeupOnDb + 2.0;  // the leveler takes ~2 dB more
+         } else {  // ON: VER2 ON tune values
+             p.tune.retuneMs = 35;
+@@ -212,22 +295,18 @@
+             p.tune.eps = 0.10f;
+             p.tune.ignoreVibrato = true;
+             p.levelerGrDb = 3.0;
+-            p.delay = false;
+             p.makeupDb = kMakeupOnDb;
+         }
++        if (level == 2) p.space.delay = true;  // MAX: 250 ms repeats (with the tuner only)
++        if (level >= 3) {  // STAGE (VER8): the reference singer's tone and room
++            p.space = kStageRoom;
++            p.levelerGrDb = 3.0;  // less squashed than MAX: crest ~16 dB like the reference
++            p.makeupDb = kMakeupOnDb + kStageMakeupDb;
++            p.tone = kStageTone;
++        }
+         return p;
+     }
  
- void ta_monitor_set_gate(int32_t on) {
+-    // Space (both levels; delay at MAX only).
+-    static constexpr double kReverbDecaySec = 0.9, kReverbPredelaySec = 0.015, kReverbWetDb = -14.0;
+-    static constexpr double kReverbReturnHpHz = 250.0, kReverbReturnLpHz = 7000.0;
+-    static constexpr double kDelaySec = 0.250, kDelayFeedback = 0.20, kDelayHpHz = 300.0, kDelayLpHz = 5000.0;
+-    static constexpr double kDelayWetDb = -18.0;
+-    // Ducking of the delay return by the dry voice (before make-up, where a voice sits near
+-    // -25 dBFS RMS): the dry level (power, 10 ms attack, 60 ms release) above -38 dBFS ducks
+-    // 1 dB per dB, at most 8 dB - full while singing, released ~0.1 s into a gap.
+-    static constexpr double kDuckThresholdDb = -38.0, kDuckSlope = 1.0, kDuckMaxDb = 8.0;
+-    static constexpr double kDuckAttackSec = 0.010, kDuckReleaseSec = 0.060;
+     // Make-up for ON: the voice leaves the mix stage around -22/-23 dBFS RMS (AutoLevel
+     // -18 dBFS minus the compressors); this brings the vocal alone near -16 LUFS.
+     static constexpr double kMakeupOnDb = 11.5;
+@@ -240,16 +319,14 @@
+     static constexpr double kFadeSec = 0.005;
+ 
+     explicit VocalChain(double rate, bool withTune = true)
+-        : cleanup_(rate), expander_(rate), autoLevel_(rate), tune_(rate), cut_(rate), shelf_(rate),
++        : rate_(rate), cleanup_(rate), expander_(rate), autoLevel_(rate), tune_(rate), cut_(rate), shelf_(rate),
+           deessA_(rate, 4500.0, 9000.0, 3.0), comp_(rate), leveler_(rate, 3.0, kLevelerRefDb), sat_(rate, kSaturatorDrive),
+           exciter_(rate), boost_(rate), deessB_(rate, 5000.0, 9000.0, 6.0), deessSend_(rate, 4500.0, 9000.0, 6.0),
+-          reverb_(rate, kReverbDecaySec, kReverbPredelaySec, kReverbReturnHpHz, kReverbReturnLpHz),
+-          delay_(rate, kDelaySec, kDelayFeedback, kDelayHpHz, kDelayLpHz), limiter_(rate), withTune_(withTune),
++          reverb_(rate, kPlate.reverbDecaySec, kPlate.reverbPredelaySec, kPlate.reverbHpHz, kPlate.reverbLpHz, kPlate.reverbDampHz),
++          delay_(rate, kPlate.delaySec, kPlate.delayFeedback, kPlate.delayHpHz, kPlate.delayLpHz), limiter_(rate), withTune_(withTune),
+           latency_((withTune ? tune_.latency() : 0) + limiter_.latency() + kSaturatorDelay),
+           dry_(static_cast<std::size_t>(latency_) + 1, 0.0f),
+-          fadeN_(std::max(1.0, kFadeSec * rate)),
+-          aDuckAtk_(fx::tauCoef(rate, kDuckAttackSec)), aDuckRel_(fx::tauCoef(rate, kDuckReleaseSec)),
+-          reverbWet_(fx::dbToGain(kReverbWetDb)), delayWet_(fx::dbToGain(kDelayWetDb)) {
++          fadeN_(std::max(1.0, kFadeSec * rate)) {
+         applyLevel(1);
+         reset();
+     }
+@@ -257,9 +334,9 @@
+     VocalChain(const VocalChain&) = delete;
+     VocalChain& operator=(const VocalChain&) = delete;
+ 
+-    // 0 = off (delayed input), 1 = ON, 2 = MAX. Parameters only; real-time safe.
++    // 0 = off (delayed input), 1 = ON, 2 = MAX, 3 = STAGE. Parameters only; real-time safe.
+     void setLevel(int level) {
+-        level = std::clamp(level, 0, 2);
++        level = std::clamp(level, 0, 3);
+         if (level == level_) return;
+         applyLevel(level);
+         if (fresh_) snap();  // nothing processed since reset(): start at the new settings
+@@ -307,6 +384,23 @@
+     float saturatorInput() const { return satIn_; }  // last sample entering the saturator
+     float limiterInput() const { return limIn_; }    // last sample entering the limiter
+     double duckDb() const { return duckDb_; }        // current ducking of the delay return
++    float dryOutput() const { return dryOut_; }      // last dry sample, before the sends
++    const Space& space() const { return space_; }
++
++    // Replace the current level's space (the next level change restores the preset's).
++    // Real-time safe; the reverb and delay keep their contents.
++    void setSpace(const Space& sp) {
++        space_ = sp;
++        reverb_.setSpace(sp.reverbDecaySec, sp.reverbPredelaySec, sp.reverbHpHz, sp.reverbLpHz, sp.reverbDampHz);
++        delay_.setParams(sp.delaySec, sp.delayFeedback, sp.delayHpHz, sp.delayLpHz);
++        reverbWetTarget_ = fx::dbToGain(sp.reverbWetDb);
++        reverbWetStep_ = std::fabs(reverbWetTarget_ - reverbWet_) / fadeN_;
++        delayWet_ = fx::dbToGain(sp.delayWetDb);
++        delaySendTarget_ = sp.delay ? 1.0 : 0.0;
++        aDuckAtk_ = fx::tauCoef(rate_, sp.duckAttackSec);
++        aDuckRel_ = fx::tauCoef(rate_, sp.duckReleaseSec);
++        if (fresh_) snap();
++    }
+ 
+ private:
+     void resetBlocks() {
+@@ -321,6 +415,7 @@
+         sat_.reset();
+         exciter_.reset();
+         boost_.reset();
++        tone_.reset();
+         deessB_.reset();
+         deessSend_.reset();
+         reverb_.reset();
+@@ -329,7 +424,7 @@
+         std::fill(dry_.begin(), dry_.end(), 0.0f);
+         dryPos_ = 0;
+         duckPow_ = duckDb_ = 0;
+-        satIn_ = limIn_ = 0;
++        satIn_ = limIn_ = dryOut_ = 0;
+         snap();
+         fresh_ = true;
+     }
+@@ -340,15 +435,33 @@
+             const Preset p = preset(level);
+             tune_.setParams(p.tune);
+             leveler_.setTargetGrDb(p.levelerGrDb);
+-            delaySendTarget_ = p.delay ? 1.0 : 0.0;
+             makeupTarget_ = fx::dbToGain(p.makeupDb);
+             makeupStep_ = std::fabs(makeupTarget_ - makeup_) / fadeN_;
++            for (int i = 0; i < kToneBands; ++i) fx::retune(tone_.s[i], toneBand(p.tone[i]));
++            const bool wasFresh = fresh_;
++            fresh_ = false;  // setSpace must not snap the other ramps yet
++            // Version 20: only mode3 itself (the chain with its tuner, VER3) keeps MAX's
++            // delay; a tune-less chain - the mix after the other engines - never has one.
++            Space sp = p.space;
++            if (!withTune_) sp.delay = false;
++            setSpace(sp);
++            fresh_ = wasFresh;
+         }
+         wetTarget_ = level > 0 ? 1.0 : 0.0;
+     }
+ 
++    fx::Biquad toneBand(const ToneBand& b) const {
++        switch (b.kind) {
++            case 1: return fx::Biquad::peak(rate_, b.hz, b.q, b.gainDb);
++            case 2: return fx::Biquad::lowShelf(rate_, b.hz, b.gainDb, b.q);
++            case 3: return fx::Biquad::highShelf(rate_, b.hz, b.gainDb, b.q);
++            default: return fx::Biquad{};  // b0 = 1: exact pass-through
++        }
++    }
++
+     void snap() {
+         wet_ = wetTarget_;
++        reverbWet_ = reverbWetTarget_;
+         delaySend_ = delaySendTarget_;
+         makeup_ = makeupTarget_;
+     }
+@@ -367,6 +480,7 @@
+ 
+         ramp(wet_, wetTarget_, 1.0 / fadeN_);
+         ramp(delaySend_, delaySendTarget_, 1.0 / fadeN_);
++        ramp(reverbWet_, reverbWetTarget_, reverbWetStep_);
+         ramp(makeup_, makeupTarget_, makeupStep_);
+ 
+         float v = cleanup_.tick(x);
+@@ -383,14 +497,16 @@
+         v = sat_.tick(v);
+         v = exciter_.tick(v);
+         v = boost_.tick(v);
++        v = tone_.tick(v);
+         const double dry = deessB_.tick(v);
++        dryOut_ = static_cast<float>(dry);
+ 
+         // Sends.
+         const double send = deessSend_.tick(static_cast<float>(dry));
+         const double rev = reverb_.tick(send);
+         const double echo = delay_.tick(send * delaySend_);
+         duckPow_ = fx::follow(duckPow_, dry * dry, dry * dry > duckPow_ ? aDuckAtk_ : aDuckRel_);
+-        duckDb_ = std::clamp((fx::powToDb(duckPow_) - kDuckThresholdDb) * kDuckSlope, 0.0, kDuckMaxDb);
++        duckDb_ = std::clamp((fx::powToDb(duckPow_) - space_.duckThresholdDb) * space_.duckSlope, 0.0, space_.duckMaxDb);
+         const double mix = dry + reverbWet_ * rev + delayWet_ * fx::dbToGain(-duckDb_) * echo;
+ 
+         limIn_ = static_cast<float>(mix * makeup_);
+@@ -400,6 +516,7 @@
+         return static_cast<float>(delayed + wet_ * (static_cast<double>(wet) - delayed));
+     }
+ 
++    double rate_;
+     fx::Cleanup cleanup_;
+     fx::Expander expander_;
+     fx::AutoLevel autoLevel_;
+@@ -412,6 +529,7 @@
+     fx::Saturator sat_;
+     fx::Exciter exciter_;
+     fx::AdditiveEq boost_;
++    fx::Cascade<kToneBands> tone_;  // per-level tone (STAGE only; pass-through otherwise)
+     fx::DeEsser deessB_, deessSend_;
+     fx::FdnReverb reverb_;
+     fx::SendDelay delay_;
+@@ -422,12 +540,14 @@
+     std::vector<float> dry_;
+     std::size_t dryPos_ = 0;
+     double fadeN_;
+-    double aDuckAtk_, aDuckRel_, reverbWet_, delayWet_;
++    double aDuckAtk_ = 0, aDuckRel_ = 0;
++    Space space_{};
++    double reverbWetTarget_ = 0, reverbWet_ = 0, reverbWetStep_ = 0, delayWet_ = 0;
+     double duckPow_ = 0;
+     int level_ = -1;
+     double wetTarget_ = 1, wet_ = 1, delaySendTarget_ = 0, delaySend_ = 0, makeupTarget_ = 1, makeup_ = 1, makeupStep_ = 0;
+     bool fresh_ = true;
+-    float satIn_ = 0, limIn_ = 0;
++    float satIn_ = 0, limIn_ = 0, dryOut_ = 0;
+     double duckDb_ = 0;
+ };
+ 
 --- a/platform/windows/wasapi_engine.cpp
 +++ b/platform/windows/wasapi_engine.cpp
 @@ -636,7 +636,7 @@
@@ -211,7 +713,7 @@
                      for (UINT32 i = 0; i < n; ++i) {
                          const float x = v[i];
                          gate->tick(x);
-@@ -694,16 +694,18 @@
+@@ -694,16 +694,20 @@
          tuner->setStrength(level == 2 ? 1.0f : 0.0f);
          tuner->setKey(tonic, minor);
          classic->setKey(tonic, minor);
@@ -227,26 +729,30 @@
          engines->select(engine);
          const int mix = tuneMix.load(std::memory_order_relaxed);
 -        const int mixing = mix > 0 && !(engine == 2 && level > 0) ? mix : 0;
-+        const int mixing = engine != ta::Clean && mix > 0 && !(engine == 2 && level > 0) ? mix : 0;
++        // VER8 (engine Stage) mixes with the chain's STAGE preset (level 3).
++        const int mixing = engine != ta::Clean && mix > 0 && !(engine == 2 && level > 0)
++                               ? (engine == ta::Stage ? 3 : mix) : 0;
          if (mixing && !mixNow.load(std::memory_order_relaxed)) mixChain->resetKeepLevel();
          if (mixing) mixChain->setLevel(mixing);
          mixNow.store(mixing, std::memory_order_relaxed);
-@@ -879,7 +881,7 @@
+@@ -879,7 +883,7 @@
  
  void Engine::setEngine(int engine) {
      auto& m = *impl_;
 -    m.tuneEngine.store(engine == 1 || engine == 2 ? engine : 0, std::memory_order_relaxed);
-+    m.tuneEngine.store(engine >= 1 && engine <= 5 ? engine : 0, std::memory_order_relaxed);
++    m.tuneEngine.store(engine >= 1 && engine <= 6 ? engine : 0, std::memory_order_relaxed);
      m.tuneVersion.fetch_add(1, std::memory_order_release);
  }
  
-@@ -894,4 +896,4 @@
+@@ -892,14 +896,14 @@
+ }
+ 
  std::int64_t Engine::denoiserLatencyFrames() const {
 -    return impl_->denoiser ? static_cast<std::int64_t>(impl_->denoiser->latency()) : 0;
 +    return impl_->gateOn.load() && impl_->denoiser ? static_cast<std::int64_t>(impl_->denoiser->latency()) : 0;
  }
  
-@@ -899,7 +901,7 @@
+ std::int64_t Engine::tunerLatencyFrames() const {
      const auto& m = *impl_;
      if (!m.tuner) return 0;
      const int engine = m.tuneEngine.load(std::memory_order_relaxed);

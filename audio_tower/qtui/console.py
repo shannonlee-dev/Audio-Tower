@@ -9,25 +9,33 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QFileInfo, QSize, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QImage
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
-    QDialog,
     QFileIconProvider,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMenu,
     QScrollArea,
+    QSizePolicy,
     QSlider,
+    QSpacerItem,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from ..config import APP_NAME
 from ..core.meter_text import db_label
 from ..core.routes import (
     AUDIBLE_PEAK,
+    LISTENERS,
+    SPEAKERS,
     bare_name,
     companion,
     default_monitor_target,
@@ -37,18 +45,31 @@ from ..core.routes import (
     map_output,
     routes,
 )
+from ..core.scenes import (
+    MAX_NAME,
+    RECORD_AUDIO,
+    RECORD_CHAT,
+    RECORD_DEFAULT,
+    RECORD_MIC,
+    SHORTCUTS,
+    name_problem,
+    shortcut,
+)
 from ..tune.presets import PRESETS, version_label
 from ..ui.dialogs import messagebox
 from ..ui.routing import (
     BUSY,
     CAPTURE_UNKNOWN,
     ENGINE_DETAIL,
+    FEEDBACK,
+    FEEDBACK_WHY,
     NO_CABLE,
     NO_EARPHONES,
     NO_ENGINE,
     NO_MIC,
     NO_OUTPUT,
     STOP_PARTS,
+    Heard,
     blockers,
     cable_pair,
     capture_off,
@@ -58,12 +79,37 @@ from ..ui.routing import (
     record_rows,
     routing,
     send_part,
+    toward,
 )
-from . import theme
+from ..ui.scenes import (
+    KEYFIND_STOPPED,
+    REFUSED,
+    WAIT,
+    SceneBook,
+    capture,
+    describe,
+    would_change,
+)
+from . import dialogs, theme
 from .app_mixer import Elided, initial
 from .dialogs import explain
-from .kit import UNDO_MS, Appear, Combo, Switch, Watch, pill, set_why
+from .kit import (
+    UNDO_MS,
+    Combo,
+    Hush,
+    Marks,
+    Switch,
+    Watch,
+    first_stop,
+    hand_keyboard,
+    key_focus,
+    pill,
+    press_on_enter,
+    separator,
+    set_why,
+)
 from .paths import (
+    NO_CABLE_STATE,
     AppsCard,
     AppSound,
     Board,
@@ -77,23 +123,38 @@ from .paths import (
     note,
     peak_db,
 )
-from .shell import FOLD_BELOW, HelpButton, Sidebar, Toolbar, status_ring
+from .shell import (
+    FOLD_BELOW,
+    HelpButton,
+    SceneButton,
+    SceneRow,
+    SceneSlots,
+    Sidebar,
+    Toolbar,
+    status_ring,
+)
 from .stations import NO_DEVICES, NO_DEVICES_WHY, Stations
+from .taskbar import TaskbarStatus
 from .theme import (
-    AMBER,
     CHROME,
-    PANEL,
-    TEXT,
     VIRTUAL,
     VOICE,
     polish,
 )
 
 CABLE_SITE = "https://vb-audio.com/Cable/"
-# The four views: (key, sidebar and toolbar title, the method that shows it); Ctrl+1..4 in
+# VB-CABLE installed while the app runs (Console.find_cable).
+CABLE_FOUND = "VB-CABLE을 찾았습니다. 바로 쓸 수 있습니다."
+CABLE_RESTART = "Windows를 다시 시작하면 쓸 수 있습니다."
+# The 가상 마이크 card's status line without VB-CABLE: the state, then the way out (NO_CABLE's,
+# short enough for the card's one line; the whole sentence is its tooltip).
+CABLE_MISSING = f"{NO_CABLE_STATE}. 설치하면 앱이 알아서 찾습니다."
+RECORD_KEYS = (RECORD_AUDIO, RECORD_MIC, RECORD_CHAT)  # 녹화 소리's popups, in order
+# The five views: (key, sidebar and toolbar title, the method that shows it); Ctrl+1..5 in
 # this order.
 VIEWS = (("map", "소리 길", "show_map"), ("mixer", "앱별 믹서", "show_mixer"),
-         ("video", "녹화 소리", "show_video"), ("studio", "녹음실", "show_studio"))
+         ("video", "녹화 소리", "show_video"), ("studio", "녹음실", "show_studio"),
+         ("keyfind", "키 찾기", "show_keyfind"))
 STOP_TEXT = "모두 중지"
 STOP_TIP = f"{STOP_PARTS}를 모두 끕니다 (Ctrl+Shift+X)"
 LISTEN_TEXT = "최종 입력 듣기"
@@ -106,6 +167,7 @@ ENGINE_HINT = ("튠 엔진을 불러오지 못해 가상 마이크와 Chrome 공
                "앱을 다시 설치하세요.")
 ENGINE_SHARE = "튠 엔진을 불러오지 못해 공유할 수 없습니다."
 ENGINE_SHORT = "튠 엔진 없음"  # a card's short state while the warning line says why
+UNREAD = "레벨 읽을 수 없음"  # sending, but neither the host nor Windows reads CABLE Input
 # The 볼륨 엔진 starts only with the 튠 엔진 loaded, so this is the mixer's only reason to stay shut.
 MIXER_OFF = "튠 엔진을 불러오지 못해 앱별 믹서를 열 수 없습니다. 앱을 다시 설치하세요."
 NO_READING = "— dB"  # a level readout with nothing measured: an empty value, not a state
@@ -114,19 +176,47 @@ GUIDE = ("마이크를 켜면 듣는 장치와 가상 마이크로 보낼 수 �
          "연결선을 누르면 그 길이 켜지거나 꺼집니다.")
 DETACHED = "선택한 출력 장치가 분리됐습니다. 듣는 장치 카드의 장치 추가에서 다른 장치를 고르세요."
 ADD_DEVICE = "장치 추가…"
-# The 앱 소리 출력 card's one sentence: what goes to the device its popup picks.
+# The 앱 소리 출력 card's one sentence: what goes to the device its popup picks. With no
+# device to name the popup alone says 출력 장치 없음 and the sentence stays empty: the warning
+# line above the board already says what to connect, so the card does not say it again.
 HUB_SENTENCE = "Chrome과 다른 앱 소리가 이 장치로 나갑니다."
+# With no list the popup already says 목록을 읽지 못함: the sentence says only what that
+# leaves the card unable to show.
+HUB_NO_LIST = "앱 소리가 어느 장치로 나가는지 알 수 없습니다."
 SAME_AS_MIC = "마이크와 같은 장치"
 # What the tuner's switch needs while it cannot be pressed.
 TUNE_OFF = "마이크를 켜면 튠을 켜고 끌 수 있습니다."
 # 녹화 소리's picks before that page was opened: its first choices.
 RECORD_DEFAULTS = ("게임", "꺼짐")
+# How long a scene's notice stays beside the toolbar's controls.
+NOTE_MS = 8000
+SCENE_SAVE = "현재 상태를 장면으로 저장…"
+SCENE_ORDER = "단축키 바꾸기…"
+# Two whole lines: the list itself shows each scene on its number.
+SCENE_ORDER_NOTE = ("장면을 다른 자리로 끌거나, 고른 뒤 Alt+↑↓로 옮기세요.\n"
+                    "4번 아래로 옮기면 단축키가 없어집니다.")
+# How long a scene loaded off 소리 길 waits to mark what it changed there: as long as its
+# notice would stay. Later, the board shows the setup without marks.
+MARKS_WAIT_S = 8.0
+SCENE_NOTE = "마이크, 듣는 장치, 가상 마이크로 보내기, Chrome 공유와 녹화 소리 설정을 저장합니다. 튠은 저장하지 않으며, 장면을 불러와도 바뀌지 않습니다."
 
 
 def label(text="", kind=None, tone=None, parent=None) -> QLabel:
     widget = QLabel(text, parent)
     polish(widget, **{k: v for k, v in (("kind", kind), ("tone", tone)) if v})
     return widget
+
+
+class Sized(QWidget):
+    """A page that hands its height to its owner whenever the window resizes it."""
+
+    def __init__(self, sized):
+        super().__init__()
+        self._sized = sized
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sized(event.size().height())
 
 
 class Readout(QLabel):
@@ -210,27 +300,19 @@ def volume_button(action) -> QWidget:
     return button
 
 
-class Sheet(QDialog):
-    """A small modal panel for one setting (device volume, Chrome share level)."""
+class Sheet(dialogs.Sheet):
+    """A setting's sheet (device volume, VB-CABLE, a scene's name and slots): the app's one
+    sheet (dialogs.Sheet) with no symbol, dropped under the toolbar. Its heading and note,
+    then what the caller lays out in box, then buttons() at the bottom right."""
 
-    def __init__(self, parent, title, heading, note, color=TEXT):
-        super().__init__(parent)
+    def __init__(self, parent, title, heading, note):
+        super().__init__(parent, heading, note, None)
         self.setWindowTitle(title)
-        self.setModal(True)
-        self.setObjectName("Sheet")
-        self.setStyleSheet(f"QDialog#Sheet {{ background: {PANEL}; }}")
-        self.appear = Appear(self)  # fades in where Windows puts it
-        self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(24, 22, 24, 20)
-        self.box.setSpacing(0)
-        title_label = label(heading, kind="title")
-        title_label.setWordWrap(True)
-        title_label.setMinimumWidth(380)
-        self.box.addWidget(title_label)
-        self.box.addSpacing(6)
-        note_label = label(note, tone="quiet")
-        note_label.setWordWrap(True)
-        self.box.addWidget(note_label)
+        self.setAccessibleName(title)
+        # One reading width for every setting's sheet (the alert's widest message column),
+        # so a list or a value grid has room and its lines break where they should.
+        self.panel.setMinimumWidth(dialogs.TEXT_WIDTH[1] + 40)
+        self.box = self.words
         self.box.addSpacing(18)
 
     def slider(self, value, role, on_change):
@@ -250,21 +332,10 @@ class Sheet(QDialog):
 
     def buttons(self, *items):
         """(text, action, primary) at the bottom right; the primary one (filled, Enter) is
-        placed rightmost, as macOS orders a sheet's buttons."""
-        self.box.addSpacing(20)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        ordered = sorted(items, key=lambda item: bool(item[2]))  # stable: the rest keep order
-        for text, action, primary in ordered:
-            button = pill(text, action, role="paper", on=primary)
-            row.addWidget(button)
-            if primary:
-                button.setDefault(True)
-        self.box.addLayout(row)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.appear.open(None)
+        placed rightmost, as macOS orders a sheet's buttons. Returns them in the given order."""
+        made = {text: self.add(text, None, primary=primary, action=action)
+                for text, action, primary in items}
+        return [made[text] for text, _action, _primary in items]
 
 
 class AppNames:
@@ -281,6 +352,7 @@ class AppNames:
         self.found: dict = {}  # key -> Identity or None
         self.asked: dict = {}  # key -> when it was last asked
         self.icons: dict = {}  # exe path -> QPixmap
+        self.stand_ins = None  # the icon provider's generic icons, as _look renders them
         self.jobs: queue.Queue = queue.Queue()
         self.worker = None
 
@@ -312,15 +384,39 @@ class AppNames:
         return (found.name if found is not None and found.name else "") or fallback
 
     def icon(self, key):
-        """The program's own icon at 22 px (on the UI thread, once per exe), or None."""
+        """The program's own icon at 22 px (on the UI thread, once per exe), or None. The icon
+        provider's stand-ins (the blank page, the default program icon) are not the program's
+        own: those give None too, so the row shows app_glyph's neutral tile, never a mix."""
         found = self.found.get(key)
         if found is None or not found.path:
             return None
         if found.path not in self.icons:
-            icon = QFileIconProvider().icon(QFileInfo(found.path))
-            pixmap = icon.pixmap(QSize(22, 22), 2.0) if not icon.isNull() else None
+            provider = QFileIconProvider()
+            icon = provider.icon(QFileInfo(found.path))
+            pixmap = None
+            if not self._generic(provider, icon):
+                pixmap = icon.pixmap(QSize(22, 22), 2.0)
             self.icons[found.path] = pixmap if pixmap is not None and not pixmap.isNull() else None
         return self.icons[found.path]
+
+    def _generic(self, provider, icon):
+        """True when icon is null or one of the provider's stand-ins, compared as a 16 px
+        rendering (the stand-ins are read once: the blank file and an exe that has no icon)."""
+        look = self._look(icon)
+        if look is None:
+            return True
+        if self.stand_ins is None:
+            blank = provider.icon(QFileIconProvider.IconType.File)
+            no_icon = provider.icon(QFileInfo("audio-tower-no-such-program.exe"))
+            self.stand_ins = [x for x in (self._look(blank), self._look(no_icon)) if x is not None]
+        return any(look == other for other in self.stand_ins)
+
+    @staticmethod
+    def _look(icon):
+        if icon.isNull():
+            return None
+        image = icon.pixmap(QSize(16, 16), 1.0).toImage()
+        return None if image.isNull() else image.convertToFormat(QImage.Format.Format_ARGB32)
 
 
 class Console:
@@ -329,6 +425,8 @@ class Console:
         self.root, self.view = app.root, app.view
         root = self.root
         self.services = app.platform.console
+        make_taskbar = getattr(self.services, "taskbar", None)
+        self.badge = TaskbarStatus(app.root, make_taskbar() if make_taskbar else None)
         self.stereo = self.services.stereo(app.audio, app.native_audio)
         self.preview = self.services.preview(app.audio)
         self.restore_dual = False
@@ -337,11 +435,21 @@ class Console:
         self.node_devices = {}
         self.app_mixer = None
         self.video = None
+        self.keyfind = None
+        # 키 찾기 hears Chrome alone through the DLL's process loopback (the engine's).
+        self.chrome_capture = (getattr(self.services, "chrome_capture", None)
+                               if app.native_audio else None)
         self.refresh_at = 0
         # Windows' Game Bar capture switches (sound, microphone), read with the device scan:
         # what a recording can hold at all, for 녹화 소리 and the summary band alike.
         self.capture = CAPTURE_UNKNOWN
         self.cable = None
+        # VB-CABLE installed while the app runs (find_cable): the cable Windows lists that the
+        # sound card list was last read again for, what that waits for now (WAIT's words, ""
+        # for nothing), and whether its notice is still to come once the list is read.
+        self.cable_tried = None
+        self.cable_wait = ""
+        self.cable_back = False
         self.closed = False
         self.fault = ""
         self.paths = routes({}, "")
@@ -349,6 +457,18 @@ class Console:
         # to undo that: "start" stops the mic it started, "cable" returns to the virtual mic.
         self.voice_home, self.voice_home_undo = "", ""
         self.undo, self.undo_id = None, None  # what 모두 중지 turned off, for 다시 켜기
+        # 녹화 소리's picks until its page is built (then its popups hold them).
+        self.record = RECORD_DEFAULT
+        # 장면: the saved setups, kept beside the studio's settings.
+        self.scenes = SceneBook(app.config)
+        self.note_id = None  # the timer that clears the toolbar's notice
+        self.scene_undo_id = None  # the timer that ends 되돌리기 beside the notice
+        # What that 되돌리기 takes back: "removed" (a 삭제 or 덮어쓰기) or "recall" (a scene
+        # recalled from the keyboard); where the keyboard was before a keyboard recall.
+        self.scene_undo_kind, self.scene_undo_from = "", None
+        # What the last load changed, for 소리 길's marks when it was loaded on another page.
+        self.pending_marks = None
+        self.finishing = False  # finish_scene runs (it renders; render must not start it again)
         root.title(APP_NAME)
         icon = theme.asset("audio-tower.ico")
         if icon.exists():
@@ -373,6 +493,7 @@ class Console:
         window.addWidget(main, 1)
         Watch(shell, QEvent.Type.Resize, lambda: self._fold(shell.width() < FOLD_BELOW))
         self.home = self._map_page()
+        self.marks = Marks(self.home)  # what a scene's load changed, marked on 소리 길
         self.stack.addWidget(self.home)
         self.stack.addWidget(studio)
         root.setCentralWidget(shell)
@@ -381,19 +502,37 @@ class Console:
         root.bind("<Control-Shift-X>", lambda _: self.stop_all())
         for number, (_key, _text, action) in enumerate(VIEWS, 1):
             root.bind(f"<Control-Key-{number}>", lambda _, name=action: getattr(self, name)())
+        for number in range(1, SHORTCUTS + 1):
+            root.bind(f"<Control-Shift-Key-{number}>", lambda _, n=number: self.scene_key(n))
         root.on_destroy(self.close)
         self.tick_id = root.after(80, self.tick)
 
     # --- building ------------------------------------------------------------------------
     def _toolbar(self):
-        """The unified toolbar: the view's title, then the help button (F1), final listen and
-        모두 중지. The sidebar's rows are the views (Ctrl+1..4); its footer is the status."""
+        """The unified toolbar: the view's title, then 장면 (its menu), the help button (F1),
+        final listen and 모두 중지. The sidebar's rows are the views (Ctrl+1..5); its footer
+        is the status."""
         self.toolbar = bar = Toolbar()
         self.tabs = self.sidebar.items
         self.map_button, self.mixer_button = self.tabs["map"], self.tabs["mixer"]
         self.video_button, self.studio_button = self.tabs["video"], self.tabs["studio"]
+        self.scene_button = SceneButton(self.open_scene_menu)
+        self.scene_menu = QMenu(self.root)
+        self.scene_menu.setObjectName("SceneMenu")
+        # The menu's rounded card, with nothing square behind its corners.
+        self.scene_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.scene_menu.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self.scene_menu.setToolTipsVisible(True)
+        # 되돌리기 after a 삭제 or 덮어쓰기, or after a scene recalled from the keyboard,
+        # beside its notice for UNDO_MS, as 모두 중지 offers 다시 켜기: a bordered push
+        # button, in Tab order, Space or Enter to press.
+        self.scene_undo = pill("되돌리기", self.undo_scene)
+        press_on_enter(self.scene_undo)
+        self.scene_undo.hide()
+        bar.add(self.scene_undo)
+        bar.add(self.scene_button)
         # The F1 sheet, findable without knowing F1.
-        self.keys_button = HelpButton(self.app.show_shortcuts, "모든 단축키 보기 (F1)")
+        self.keys_button = HelpButton(self.app.show_shortcuts, "도움말과 단축키 (F1)")
         bar.add(self.keys_button)
         self.preview_button = Switch(LISTEN_TEXT, self.toggle_preview)
         self.preview_button.setAccessibleName(LISTEN_TEXT)
@@ -411,20 +550,22 @@ class Console:
         return bar
 
     def _map_page(self):
-        """소리 길: the warning line, the board (cards and connectors), the summary band and
-        its colour key, then every Windows device. The page scrolls; nothing on it moves when
-        a state changes."""
-        page = QWidget()
+        """소리 길: the warning line, the board (cards and connectors) and its colour key, then
+        every Windows device, scrolling over the summary band, which is docked at the page's
+        foot so the glance read (Discord, my device, a recording) is always in view. Nothing
+        on the page moves when a state changes."""
+        page = Sized(self._fit_map)
         page.setObjectName("Page")
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.viewport().setAutoFillBackground(False)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
         self.map_scroll = scroll
         # The page's column is no wider than the board draws (Board.MAX_WIDTH): on a wide
         # window the board, its summary and the device list stay together, centred.
@@ -439,32 +580,86 @@ class Console:
         centre.addStretch(0)  # these two share only what the capped column leaves
         centre.addWidget(content, 1)
         centre.addStretch(0)
-        column = QVBoxLayout(content)
-        column.setContentsMargins(28, 16, 28, 28)
+        column = self.map_column = QVBoxLayout(content)
+        column.setContentsMargins(28, 8, 28, 28)
         column.setSpacing(0)
         # The page's one warning line: the cause the system reports first, or what the page
         # does. Yellow (or red for an error) only when there is something to fix.
         self.explain = Elided(tone="quiet")
         self.explain.setFixedHeight(20)
         self.explain.setAccessibleName("안내")
-        column.addWidget(self.explain)
-        column.addSpacing(10)
+        # It starts and ends where the cards do (the board keeps Board.LEFT and RIGHT for the
+        # connectors that climb past its outer columns), so it reads as the board's caption.
+        line = QHBoxLayout()
+        line.setContentsMargins(Board.LEFT, 0, Board.RIGHT, 0)
+        line.addWidget(self.explain)
+        column.addLayout(line)
+        self.explain_gap = QSpacerItem(0, self.EXPLAIN_GAP, QSizePolicy.Policy.Minimum,
+                                       QSizePolicy.Policy.Fixed)
+        column.addItem(self.explain_gap)
         self.diagram = Board()
         self.diagram.chosen.connect(lambda _kind, key: self.toggle_edge(key))
         column.addWidget(self.diagram)
         self._cards()
         column.addSpacing(18)
-        self.summary = Summary()
-        self.summary.setAccessibleName("소리 요약")
-        column.addWidget(self.summary)
-        column.addSpacing(12)
         self.colour_key = ColourKey()
+        self.key_hush = Hush(self.colour_key)  # with the board, while nothing can be heard
         column.addWidget(self.colour_key)
         column.addSpacing(36)
         column.addLayout(self._devices())
         column.addStretch(1)
+        # The summary band, docked under the scrolling page behind a hairline (as the
+        # toolbar's), in the same capped column as the board.
+        outer.addWidget(separator())
+        dock = QHBoxLayout()
+        dock.setContentsMargins(0, 0, 0, 0)
+        dock.setSpacing(0)
+        foot = QWidget()
+        foot.setObjectName("Page")
+        foot.setMaximumWidth(Board.MAX_WIDTH + 56)
+        foot.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        band = self.band = QVBoxLayout(foot)
+        band.setContentsMargins(28, 8, 28, 10)
+        self.summary = Summary()
+        self.summary.setAccessibleName("소리 요약")
+        band.addWidget(self.summary)
+        dock.addStretch(0)
+        dock.addWidget(foot, 1)
+        dock.addStretch(0)
+        outer.addLayout(dock, 0)
+        # The page's scroll bar takes width from the column over the band: give the band the
+        # same, so the two line up.
+        bar = scroll.verticalScrollBar()
+
+        def line_up(*_):
+            dock.setContentsMargins(0, 0, bar.sizeHint().width() if bar.maximum() > 0 else 0, 0)
+
+        bar.rangeChanged.connect(line_up)
         self._tab_order()
         return page
+
+    # Under the warning line, over the column names: the line is the board's caption, not
+    # one of its labels. A short window closes it up with the board (SHORT_EXPLAIN_GAP).
+    EXPLAIN_GAP, SHORT_EXPLAIN_GAP = 12, 8
+    # The 소리 길 page's height at which the board and the whole band are in view together:
+    # the warning line, the board, the hairline and the band with its margins.
+    MAP_TALL = 8 + 20 + EXPLAIN_GAP + Board.full_height() + 1 + 8 + Summary.HEIGHT + 10
+
+    def _fit_map(self, height):
+        """A window too short for the board over the full band (under about 940 px) closes
+        up the board and compacts its list cards, and sets the band in one line per part, so
+        the whole board shows over the band. Only the window's height decides: a state change
+        moves nothing."""
+        short = height < self.MAP_TALL
+        if not hasattr(self, "band") or self.summary.is_short == short:
+            return
+        self.diagram.short(short)
+        self.summary.short(short)
+        self.explain_gap.changeSize(0, self.SHORT_EXPLAIN_GAP if short else self.EXPLAIN_GAP,
+                                    QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.map_column.invalidate()
+        self.band.setContentsMargins(28, 6 if short else 8, 28, 6 if short else 10)
+        self._tab_order()  # 장치 추가… moved between 듣는 장치's header and its foot
 
     def _cards(self):
         """The six cards on the board, each with the controls of its own sound (my output's card
@@ -510,6 +705,10 @@ class Console:
         self.preset = Combo()
         self.preset.setAccessibleName("튠 프리셋")
         self.preset.configure(values=[version_label(v) for v in PRESETS])
+        # The preset's own name leads; what it sounds like follows quietly (빠르게 딱), as on
+        # 녹음실's buttons. The whole value (스냅 VER1) is each row's tooltip.
+        names = {version_label(v): (PRESETS[v].name, PRESETS[v].sound) for v in PRESETS}
+        self.preset.set_aside(lambda value: names.get(value, (value, "")))
         self.preset.bind("<<ComboboxSelected>>", lambda _: self.choose_preset())
         card.row.addWidget(self.preset, 1)
         self.engine_note = card.add_side(note(2))
@@ -661,6 +860,10 @@ class Console:
             self.toolbar.status.setVisible(compact)
 
     def _tab(self, key):
+        if key != "keyfind" and self.keyfind is not None:
+            self.keyfind.leave()  # it listens on; the answer waits for the page
+        if key != "map" and hasattr(self, "marks"):
+            self.marks.clear()  # a mark is for the glance at 소리 길, not for a page behind
         for name, item in self.tabs.items():
             item.set_on(name == key)
         self.toolbar.set_title(next(text for name, text, _ in VIEWS if name == key))
@@ -668,12 +871,39 @@ class Console:
     def on_page(self, widget):
         return widget is not None and self.stack.currentWidget() is widget
 
-    def show_video(self):
-        self.hide_mixer()
+    def _video(self):
+        """녹화 소리's page, built once; it takes the picks kept until then."""
         if not self.video:
             from .gamebar import GameBar
             self.video = GameBar(self)
+            for box, keys, key in zip(self._record_boxes(), RECORD_KEYS, self.record, strict=True):
+                box.current(keys.index(key))
             self.stack.addWidget(self.video.frame)
+        return self.video
+
+    def _record_boxes(self):
+        return self.video.mode, self.video.mic, self.video.chat
+
+    def record_picks(self):
+        """녹화 소리's three picks as keys (core.scenes.RECORD_*), read where they are kept."""
+        if not self.video:
+            return self.record
+        return tuple(keys[max(0, box.current())]
+                     for box, keys in zip(self._record_boxes(), RECORD_KEYS, strict=True))
+
+    def set_record(self, picks):
+        """Pick 녹화 소리's popups as the owner would (the page's prediction follows)."""
+        self.record = tuple(picks)
+        if not self.video:
+            return
+        for box, keys, key in zip(self._record_boxes(), RECORD_KEYS, picks, strict=True):
+            if box.current() != keys.index(key):
+                box.current(keys.index(key))
+                box.event_generate("<<ComboboxSelected>>")
+
+    def show_video(self):
+        self.hide_mixer()
+        self._video()
         # Before the page shows: its first layout then measures the real reading.
         self.capture = tuple(self.services.saved_settings())
         self.video.show_saved(*self.capture)
@@ -688,7 +918,7 @@ class Console:
             return
         if not self.app_mixer:
             from .app_mixer import AppMixer
-            self.app_mixer = AppMixer(self.root, self.host)
+            self.app_mixer = AppMixer(self.root, self.host, self.app_names)
             self.stack.addWidget(self.app_mixer.frame)
         self.host.mixer = True
         self.host.controls.configure(self.host.controls.sink)
@@ -709,12 +939,91 @@ class Console:
         self.stack.setCurrentWidget(self.home)
         self._tab("map")
         self.render()
+        self._play_pending_marks()  # a scene loaded on another page a moment ago
 
     def show_studio(self):
         self.stop_preview()
         self.hide_mixer()
         self.stack.setCurrentWidget(self.view.body)
         self._tab("studio")
+        arrive = getattr(self.view, "arrive", None)
+        if arrive is not None:
+            arrive()  # a key 키 찾기 just put in 비트 키 is marked there
+
+    def show_keyfind(self):
+        self.hide_mixer()
+        if not self.keyfind:
+            from .keyfind import KeyFinder
+            self.keyfind = KeyFinder(self)
+            self.stack.addWidget(self.keyfind.frame)
+        self.stack.setCurrentWidget(self.keyfind.frame)
+        self._tab("keyfind")
+        self.keyfind.arrive()
+        self.keyfind.update()
+
+    def land(self, view, spot, keyed=False):
+        """An F1 guide row chosen (이럴 때): its view opens with what the row's words name
+        marked for a moment, as a scene's load marks 소리 길 (kit.Marks: a tint in that
+        sound's colour, held, then faded), so the eye lands on the card instead of looking
+        for it. spot: virtual (the 가상 마이크 card and the summary's first part), outputs
+        (the 듣는 장치 card), team (녹화 소리's 팀원 목소리 rows) or start (키 찾기's Chrome
+        반주 card). Chosen from the keyboard, the keyboard goes to what the row says to press
+        (보내기, the first device row, the popup, 분석 시작)."""
+        getattr(self, f"show_{view}")()
+        if spot == "team":
+            self.video.land(keyed)
+            return
+        if spot == "start":
+            self.keyfind.land(keyed)
+            return
+        card, marks = {
+            "virtual": (self.virtual_card, {(self.virtual_card, None): VIRTUAL,
+                                            (self.summary, 0): VIRTUAL}),
+            "outputs": (self.output_card, {(self.output_card, None): VOICE}),
+        }[spot]
+        self.pending_marks = None  # a scene's marks would cover the one asked for
+        self.marks.play(marks)
+        if keyed:
+            hand_keyboard(first_stop(card))
+
+    def release_loopback(self):
+        """A take or the Chrome share is about to start the DLL's one loopback: 키 찾기 stops
+        listening first (its capture would be cut, or would cut theirs). True when it was
+        listening."""
+        if self.keyfind is not None:
+            return self.keyfind.cancel("녹음이나 Chrome 공유가 시작돼 분석을 멈췄습니다. 끝난 뒤 다시 누르세요.")
+        return False
+
+    def chime_device(self):
+        """Where the 띠링 plays: the device the owner hears Chrome on, the Windows default
+        output; when that is the virtual cable, the device my voice is heard on. Never a
+        virtual cable (it would reach voice chat), and None when no such device is known."""
+        rows = self.endpoints.items.values() if self.endpoints else ()
+        names = [d.name for d in rows if not d.capture and d.default]
+        local = self.app.local_output
+        index = next((i for i, name in self.app.outputs if name == local), None)
+        for name in names:
+            if not is_cable(name):
+                found = self.services.output_device(self.app.audio, name)
+                if found is not None:
+                    return found
+        if index is not None and local and not is_cable(local):
+            return index
+        return None
+
+    def chime(self):
+        """The 띠링 when 키 찾기 has its answer, on chime_device(); nothing without one."""
+        device = self.chime_device()
+        if device is None:
+            return False
+        from ..core import chime
+        try:
+            hostapi = self.app.audio.query_devices(device)["hostapi"]
+            settings = self.app.device_policy.stream_settings(self.app.audio, hostapi)
+        except Exception:  # noqa: BLE001 - a device list that changed: play without settings
+            settings = None
+        chime.play(self.app.audio, device, settings[1] if settings else None)
+        return True
 
     @staticmethod
     def select(src, target):
@@ -723,8 +1032,91 @@ class Console:
             target.event_generate("<<ComboboxSelected>>")
 
     def rescan(self):
+        """F5 or 새로고침: the devices read again; a VB-CABLE Windows lists that the app does
+        not have yet is looked for again too (find_cable)."""
         self.refresh_at = 0
+        if self.find_cable(again=True):
+            return  # it reads the devices itself
         self.app.refresh_devices()
+
+    def audio_wait(self) -> str:
+        """What keeps the sound card list from being read again now, as the words before
+        "VB-CABLE을 불러옵니다" (녹음이 끝나면, 마이크를 끄면), "" when nothing does: reading it
+        again closes every stream the app has open on it."""
+        app = self.app
+        if app.state != "idle":
+            return WAIT.get(app.state, "장치 목록을 다 읽으면")
+        if app.monitor_on:
+            return "마이크를 끄면"
+        if self.preview.active:
+            return "최종 입력 듣기를 끄면"
+        if self.stereo.active:
+            return "Chrome 공유를 끄면"
+        mixer = getattr(getattr(self.view, "library", None), "mixer", None)
+        if mixer is not None and mixer.player.playing:
+            return "믹스 재생을 멈추면"
+        return ""
+
+    def find_cable(self, again=False) -> bool:
+        """VB-CABLE installed while the app runs: Windows lists it at once, but the sound card
+        list the app's streams open from was read at start. Once Windows lists both ends and
+        nothing is open on that list (audio_wait), it is read again, once per cable (again:
+        F5, once more) and the devices after it; the 가상 마이크 card then comes back where it
+        was, with a notice (render). True when the list was read again with the cable in it."""
+        rows = self.endpoints.items.values() if self.endpoints else ()
+        source, sink = cable_pair(rows)
+        if self.cable is not None or source is None or sink is None or not self.app.native_audio:
+            self.cable_wait = ""
+            if source is None or sink is None:
+                self.cable_tried = None
+            return False
+        seen = (source.name, sink.name)
+        if seen == self.cable_tried and not again:
+            return False
+        self.cable_wait = self.audio_wait()
+        reload = getattr(self.services, "reload_audio", None)
+        if self.cable_wait or reload is None:
+            return False
+        self.cable_tried = seen
+        if not reload(self.app.audio):
+            return False
+        self.scan()
+        if self.cable is None:
+            return False  # not in the list yet: the card says Windows must restart first
+        self.cable_back = True
+        self.app.refresh_devices()
+        return True
+
+    def cable_line(self) -> str:
+        """The 가상 마이크 card's status line while VB-CABLE is missing (its title stays 가상
+        마이크): VB-CABLE 없음 and the way out; once Windows lists a new cable, what reading
+        it waits for; read and still not there, a restart of Windows (the driver is not
+        running until then)."""
+        if self.cable_wait:
+            return f"{self.cable_wait} VB-CABLE을 불러옵니다."
+        if self.cable_tried is not None:
+            return CABLE_RESTART
+        return CABLE_MISSING
+
+    def cable_sentence(self) -> str:
+        """The warning line's sentence for VB-CABLE: NO_CABLE, or once Windows lists a new
+        cable, that it is installed and what comes next (cable_line)."""
+        if self.cable_wait:
+            return f"VB-CABLE이 설치되었습니다. {self.cable_wait} 불러옵니다."
+        if self.cable_tried is not None:
+            return f"VB-CABLE이 설치되었습니다. {CABLE_RESTART}"
+        return NO_CABLE
+
+    def cable_found(self):
+        """The cable read in (find_cable) and in the output list: a notice, and the 가상
+        마이크 card marked where it came back (on 소리 길 now, or when it is next shown)."""
+        self.cable_back = False
+        self.say(CABLE_FOUND, tone="quiet")
+        marks = {(self.virtual_card, None): None}
+        if self.on_page(self.home):
+            self.marks.play(marks)
+        else:
+            self.pending_marks = (lambda: marks, time.monotonic())
 
     # --- the cards' own actions ----------------------------------------------------------------
     def show_receivers(self):
@@ -905,6 +1297,9 @@ class Console:
         # No list at all is not "no device": the note under Windows 장치 says the list could
         # not be read; the popup has nothing to pick from.
         self.default_output.set_empty("출력 장치 없음" if rows else "목록을 읽지 못함")
+        hub = HUB_SENTENCE if names else "" if rows else HUB_NO_LIST
+        if self.hub_note.text() != hub:
+            self.hub_note.setText(hub)
 
     def make_default(self):
         rows = list(self.endpoints.items.values()) if self.endpoints else []
@@ -930,7 +1325,7 @@ class Console:
             self.app.show_warning("장치 음량", "이 장치는 Windows 소리 설정에서 확인하세요.")
             return
         sheet = Sheet(self.root, "Windows 장치 음량", row.name,
-                      "바로 적용되며 이 장치를 쓰는 다른 앱에도 적용됩니다.", AMBER)
+                      "바로 적용되며 이 장치를 쓰는 다른 앱에도 적용됩니다.")
         original = row.percent, row.muted
         state = {"volume": row.percent, "muted": row.muted, "closed": False}
 
@@ -977,9 +1372,12 @@ class Console:
     def cable_guide(self):
         """Where a missing virtual mic comes from: VB-CABLE, installed outside the app."""
         sheet = Sheet(self.root, "VB-CABLE 설치 안내", "가상 마이크에는 VB-CABLE이 필요합니다",
-                      "VB-Audio 사이트에서 설치한 뒤 Windows를 다시 시작하고 앱을 다시 여세요.\n"
-                      "이미 설치했다면 Windows 소리 설정에서 CABLE Input과 CABLE Output이 켜져 있는지 "
-                      "확인하세요.", VIRTUAL)
+                      # A device's name never breaks across lines (no-break spaces).
+                      "VB-Audio 사이트에서 설치하세요. Windows에 CABLE\u00a0Input과 CABLE\u00a0Output이 "
+                      "나타나면 앱이 알아서 찾습니다. 설치 프로그램이 Windows를 다시 시작하라고 하면 "
+                      "따르세요.\n"
+                      "이미 설치했다면 Windows 소리 설정에서 CABLE\u00a0Input과 CABLE\u00a0Output이 "
+                      "켜져 있는지 확인하세요.")
 
         def site():
             sheet.accept()
@@ -999,6 +1397,451 @@ class Console:
             self.services.open_settings("sound")
         except OSError as exc:
             self.app.show_warning("Windows 소리 설정", *explain(exc, "Windows 설정 → 시스템 → 소리를 직접 여세요."))
+
+    # --- 장면 ---------------------------------------------------------------------------------
+    def open_scene_menu(self):
+        """The 장면 button's menu, under it (left edges aligned, as a Mac pull-down)."""
+        self.fill_scene_menu()
+        button = self.scene_button
+        self.scene_menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def fill_scene_menu(self):
+        """The four slots in order, each scene with its Ctrl+Shift key and a check on the
+        one the app is in (an empty slot before a later scene as 비어 있음), then the scenes
+        with no number; 현재 상태를 장면으로 저장…; then 덮어쓰기, 이름 바꾸기 and 삭제
+        (each a list of the scenes) and 단축키 바꾸기…. Right after a recall, while nothing
+        was changed by hand, the first line takes it back. While a take runs the scenes are
+        off and the first line says why."""
+        menu, book = self.scene_menu, self.scenes
+        menu.clear()
+        active, matches = book.state(self)
+        why = REFUSED.get(self.app.state, "")
+        if why and book.scenes:
+            menu.addAction(f"{why} 장면을 불러올 수 없습니다").setEnabled(False)
+            menu.addSeparator()
+        loaded = book.undoable(self)
+        receivers = self.paths.receivers
+        if loaded:
+            back = menu.addAction(f"‘{loaded}’ 불러오기 전으로 되돌리기")
+            back.setEnabled(not why)
+            back.setToolTip("\n".join(f"{part}: {words}" for part, words
+                                       in describe(book.undo.before, self.device_name)))
+            back.triggered.connect(lambda _=False: self.take_back_scene())
+            menu.addSeparator()
+        elif active and not matches:
+            # Changed by hand since the scene: going back and overwriting, side by side, the
+            # first saying what going back would change (what changed by hand).
+            changes = would_change(self, book.scene(active).setup, self.device_name, receivers)
+            self._scene_row(menu, f"‘{active}’{toward(active)} 돌아가기", "", changes,
+                            not why, lambda _=False, n=active: self.recall_scene(n))
+            over = menu.addAction(f"현재 상태로 ‘{active}’ 덮어쓰기")
+            over.setEnabled(not why)
+            over.setToolTip("지금 설정을 이 장면으로 저장합니다")
+            over.triggered.connect(lambda _=False, n=active: self.overwrite_scene(n))
+            menu.addSeparator()
+        slots = book.slots()
+        later = len(book.scenes)  # scenes still to list after each slot
+        for slot, scene in enumerate(slots, 1):
+            if scene is None:
+                # An empty slot shows while a scene comes after it: the numbers stay put.
+                if later:
+                    empty = menu.addAction(f"비어 있음\t{shortcut(slot)}")
+                    empty.setEnabled(False)
+                    empty.setToolTip("새로 저장하는 장면이 이 번호를 씁니다")
+                continue
+            later -= 1
+            self._scene_action(menu, scene, active, matches, why, receivers)
+        for scene in book.scenes:
+            if not scene.slot:
+                self._scene_action(menu, scene, active, matches, why, receivers)
+        if not book.scenes:
+            menu.addAction("저장된 장면 없음").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(SCENE_SAVE).triggered.connect(lambda _=False: self.save_scene())
+        if book.scenes:
+            for title, command, more in (("현재 상태로 덮어쓰기", self.overwrite_scene, ""),
+                                          ("이름 바꾸기", self.rename_scene, "…"),
+                                          ("삭제", self.delete_scene, "")):
+                sub = menu.addMenu(title)
+                sub.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                sub.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+                for name in book.names():
+                    sub.addAction(name + more).triggered.connect(
+                        lambda _=False, n=name, run=command: run(n))
+            menu.addAction(SCENE_ORDER).triggered.connect(lambda _=False: self.order_scenes())
+        return menu
+
+    def _scene_action(self, menu, scene, active, matches, why, receivers):
+        # Each scene says what choosing it would change now, not the whole setup.
+        changes = would_change(self, scene.setup, self.device_name, receivers)
+        checked = scene.name == active and matches
+        action = self._scene_row(menu, scene.name, shortcut(scene.slot), changes, not why,
+                                 lambda _=False, n=scene.name: self.recall_scene(n), checked=checked)
+        action.setCheckable(True)
+        action.setChecked(checked)
+        return action
+
+    def _scene_row(self, menu, name, keys, changes, enabled, run, checked=False):
+        """A two-line row of the 장면 menu (shell.SceneRow): its action keeps the one-line
+        words (name and key) for a screen reader, and lists the changes as its tooltip."""
+        action = QWidgetAction(menu)
+        action.setText(name + (f"\t{keys}" if keys else ""))
+        action.setDefaultWidget(SceneRow(menu, action, name, keys, changes, checked))
+        action.setEnabled(enabled)
+        lines = [words for words, _ in changes]
+        action.setToolTip("\n".join(["고르면 바뀌는 것", *lines]) if lines
+                          else "지금과 같아 바뀌는 것이 없습니다")
+        action.triggered.connect(run)
+        menu.addAction(action)
+        return action
+
+    def scene_key(self, slot):
+        """Ctrl+Shift+1..4: recall the scene in that slot (not behind an open sheet). A key
+        is easily mistyped mid-game, so a recall that changed anything says so and offers
+        되돌리기 beside its notice for UNDO_MS, with the keyboard on it: Space or Enter takes
+        it back without the mouse. Then the keyboard goes back where it was."""
+        if self.root.grab_current() is not None:
+            return
+        book = self.scenes
+        prior, focus = book.undo, QApplication.focusWidget()
+        keyed = focus is not None and key_focus(focus)
+        if focus is self.scene_undo:  # a key again while 되돌리기 is offered: where it came from
+            focus, keyed = self.scene_undo_from or (self.scene_button, True)
+        text = self._loaded(lambda: book.recall_slot(self, slot))
+        if book.undo is None or book.undo is prior:
+            return  # nothing changed (or refused, or an empty slot): the notice says it
+        name = book.undo.name
+        self.offer_scene_undo(text or f"‘{name}’{obj(name)} 불러왔습니다.", kind="recall",
+                              tone="amber" if text else "quiet", focus=(focus, keyed))
+
+    def recall_scene(self, name):
+        self._loaded(lambda: self.scenes.recall(self, name))
+
+    def take_back_scene(self, say_done=False):
+        """불러오기 전으로 되돌리기: the setup from before the last recall, through the same
+        clicks (a device gone since is left out, and the notice says so). say_done: say it
+        also when all of it went back (되돌리기 beside the notice, pressed perhaps without
+        looking)."""
+        name = self.scenes.undo.name if self.scenes.undo else ""
+        text = self._loaded(lambda: self.scenes.take_back(self))
+        if say_done and name and not text:
+            self.say(f"‘{name}’ 불러오기를 되돌렸습니다.")
+
+    def _loaded(self, load):
+        """Run a load (a recall, a take-back) and show what it did: its notice, and on 소리
+        길 the marks of what it changed. A load ends a keyboard recall's 되돌리기 (it would
+        no longer take back what its notice names). Returns the load's sentence."""
+        if self.scene_undo_kind == "recall":
+            self.clear_scene_undo()
+        before, seen = capture(self), self.shown()
+        text = load()
+        self.say(text, tone="amber")
+        self.render()
+        self.mark_scene(before, capture(self), seen)
+        return text
+
+    def finish_scene(self):
+        """A scene loaded with a device missing, once that device is back: the rest of it,
+        loaded by itself (SceneBook.finish), with a notice and the board's marks."""
+        seen = self.shown()
+        done = self.scenes.finish(self)
+        if done is None:
+            return False
+        self.say(done.text, tone="quiet")
+        self.render()
+        self.mark_scene(done.before, done.after, seen)
+        return True
+
+    def shown(self):
+        """What 소리 길 shows of each part a load can change, as the marks' (widget, region)
+        -> (what it names, whether its switch is on): the 마이크 popup and 내 목소리's switch,
+        the 가상 마이크 and Chrome 공유 switches (each on only for what really runs), each
+        듣는 장치 row's device and 목소리 switch (a row with no switch, such as 출력 장치
+        없음, is never on) and 녹화 소리's picks. Read from the widgets, so off 소리 길 it is
+        the board as last drawn."""
+        rows = self.output_card.rows
+
+        def row(index, switch):
+            on = switch.isChecked() and not rows[index].switch.isHidden()
+            return rows[index].name.full(), on
+
+        return {(self.voice_card, None): (self.mic.get(), self.voice.isChecked()),
+                (self.virtual_card, None): ("", self.virtual.isChecked()),
+                (self.chrome_card, None): ("", self.share.isChecked()),
+                (self.output_card, 0): row(0, self.local),
+                (self.output_card, 1): row(1, self.branch),
+                (self.summary, 2): (tuple(self.record_picks()), False)}
+
+    # The colour a part's mark takes when its line turned on (white, None, when it went off).
+    MARK_COLORS = {"voice": VOICE, "virtual": VIRTUAL, "chrome": VIRTUAL, "lane0": VOICE,
+                   "lane1": VOICE, "record": None}
+
+    def scene_marks(self, before, after, seen, now):
+        """(widget, region) -> colour for what a load changed, where 소리 길 shows it: the
+        card or device row whose switch, popup or line it flipped, in the colour of the line
+        that turned on (None, white, for one that turned off), and the summary band's 녹화
+        part for 녹화 소리's picks. before and after are the setups the load went between;
+        seen and now are the board as shown before it and after its render (shown()). A part
+        is marked only where the load set out to change it and its card shows the change: a
+        part it could not apply (the share with no virtual mic, my voice with no device to
+        play it) keeps its look and gets no mark; the notice names it."""
+        if before == after:
+            return {}
+        sends = [s.voice in ("cable", "both") for s in (before, after)]
+        hears = [s.voice in ("local", "both") for s in (before, after)]
+        tried = {
+            (self.voice_card, None): ("voice", before.mic != after.mic
+                                      or (before.voice == "off") != (after.voice == "off")),
+            (self.virtual_card, None): ("virtual", sends[0] != sends[1]),
+            (self.chrome_card, None): ("chrome", before.share != after.share),
+            (self.output_card, 0): ("lane0", hears[0] != hears[1] or before.local != after.local),
+            (self.output_card, 1): ("lane1", before.mirror != after.mirror),
+            (self.summary, 2): ("record", before.record != after.record),
+        }
+        marks = {}
+        for target, (part, changed) in tried.items():
+            if changed and seen.get(target) != now.get(target):
+                on = now[target][1]
+                marks[target] = self.MARK_COLORS[part] if on else None
+        return marks
+
+    def mark_scene(self, before, after, seen):
+        """Mark on 소리 길 what a load changed, from what its cards show once drawn; loaded on
+        another page, the board is drawn and marked when 소리 길 shows within MARKS_WAIT_S
+        (then the board just shows the setup)."""
+        if before == after:
+            return
+        if self.on_page(self.home):
+            self.pending_marks = None
+            marks = self.scene_marks(before, after, seen, self.shown())
+            if marks:
+                self.marks.play(marks)
+        else:
+            self.pending_marks = (lambda: self.scene_marks(before, after, seen, self.shown()),
+                                  time.monotonic())
+
+    def _play_pending_marks(self):
+        """Called once 소리 길 has rendered: the marks of a load done on another page."""
+        pending, self.pending_marks = self.pending_marks, None
+        if pending and time.monotonic() - pending[1] <= MARKS_WAIT_S:
+            marks = pending[0]()
+            if marks:
+                self.marks.play(marks)
+
+    def say(self, text, tone="quiet"):
+        """One sentence beside the toolbar's controls for NOTE_MS ("" clears it now). While
+        되돌리기 is on offer, its notice keeps the line until the offer ends; another notice
+        ends the offer (its words would no longer say what 되돌리기 undoes)."""
+        if text and self.scene_undo_id is not None:
+            self.clear_scene_undo(keep_note=True)
+        elif not text and self.scene_undo_id is not None:
+            return
+        if self.note_id is not None:
+            self.root.after_cancel(self.note_id)
+            self.note_id = None
+        self.toolbar.say(text, tone if text else "quiet")
+        if text:
+            self.note_id = self.root.after(NOTE_MS, lambda: self.say(""))
+
+    def offer_scene_undo(self, text, note="", kind="removed", tone=None, focus=None):
+        """Its notice and 되돌리기 beside it for UNDO_MS, as 모두 중지 offers 다시 켜기:
+        after a 삭제 or a 덮어쓰기, done at once (kind "removed"), or after a scene recalled
+        from the keyboard (kind "recall", focus: (the widget the keyboard was on, whether it
+        had the ring)). A 삭제 or 덮어쓰기 chosen from the keyboard, and every keyboard
+        recall, put the keyboard on 되돌리기, so Space or Enter takes it back."""
+        keyed = focus is not None or key_focus(self.scene_button)
+        self.say("")
+        self.clear_scene_undo()
+        if self.note_id is not None:
+            self.root.after_cancel(self.note_id)
+            self.note_id = None
+        if tone is None:
+            tone = "amber" if note else "quiet"
+        self.toolbar.say(f"{text} {note}".strip(), tone)
+        back = ("불러오기 전 설정으로 돌아갑니다" if kind == "recall"
+                else "되돌리면 장면이 그대로 돌아옵니다")
+        self.scene_undo.setToolTip(f"{text.rstrip('.')}. {back}")
+        self.scene_undo.setAccessibleDescription(text)
+        self.scene_undo.show()
+        self.scene_undo_kind, self.scene_undo_from = kind, focus
+        self.scene_undo_id = self.root.after(UNDO_MS, self.clear_scene_undo)
+        if keyed:
+            self.scene_undo.setFocus(Qt.FocusReason.TabFocusReason)
+
+    def clear_scene_undo(self, keep_note=False):
+        if self.scene_undo_id is None:
+            return
+        self.root.after_cancel(self.scene_undo_id)
+        self.scene_undo_id = None
+        kind, came_from = self.scene_undo_kind, self.scene_undo_from
+        self.scene_undo_kind, self.scene_undo_from = "", None
+        if kind == "removed":
+            self.scenes.removed = None
+        # A recall keeps the menu's 불러오기 전으로 되돌리기 (SceneBook.undo) until a change.
+        focused = self.scene_undo.hasFocus()
+        self.scene_undo.hide()
+        if focused:
+            self._focus_back(came_from)
+        if not keep_note:
+            self.toolbar.say("", "quiet")
+
+    def _focus_back(self, came_from):
+        """The keyboard leaves 되돌리기: to 장면 after a 삭제 or 덮어쓰기, back where it was
+        after a keyboard recall (with the ring only if it had it), or nowhere."""
+        if came_from is None:
+            self.scene_button.setFocus(Qt.FocusReason.TabFocusReason)
+            return
+        widget, keyed = came_from
+        try:
+            here = widget is not None and widget.isVisible() and widget.isEnabled()
+        except RuntimeError:  # gone with its page
+            here = False
+        if here:
+            widget.setFocus(Qt.FocusReason.TabFocusReason if keyed else Qt.FocusReason.OtherFocusReason)
+        else:
+            self.scene_undo.clearFocus()
+
+    def undo_scene(self):
+        """되돌리기 beside the notice: a keyboard recall taken back (the menu's 불러오기 전으로
+        되돌리기), or the scene deleted or overwritten put back."""
+        if self.scene_undo_kind == "recall":
+            self.clear_scene_undo()
+            self.take_back_scene(say_done=True)
+            return
+        self.restore_scene()
+
+    def restore_scene(self):
+        """되돌리기: the scene deleted or overwritten just now, exactly as it was."""
+        removed = self.scenes.removed
+        if removed is None:
+            self.clear_scene_undo()
+            return
+        note = self.scenes.restore()
+        self.clear_scene_undo()
+        verb = "삭제" if removed.kind == "delete" else "덮어쓰기"
+        self.say(note or f"‘{removed.scene.name}’ {verb}를 되돌렸습니다.", tone="amber" if note else "quiet")
+        self.render()
+
+    def save_scene(self):
+        """현재 상태를 장면으로 저장…: a name for what the app is in now."""
+        setup = capture(self)
+        return self.name_sheet("장면 저장", "현재 상태를 장면으로 저장", "", "저장", "",
+                               lambda name: self.scenes.add(name, setup), setup)
+
+    def overwrite_scene(self, name):
+        """덮어쓰기, at once: the scene takes the setup now; 되돌리기 puts the old one back."""
+        note = self.scenes.overwrite(name, capture(self))
+        self.offer_scene_undo(f"‘{name}’{obj(name)} 현재 상태로 덮어썼습니다.", note)
+        self.render()
+
+    def rename_scene(self, name):
+        return self.name_sheet("장면 이름 바꾸기", f"‘{name}’의 새 이름", name, "이름 바꾸기", name,
+                               lambda new: self.scenes.rename(name, new))
+
+    def delete_scene(self, name):
+        """삭제, at once: its slot stays empty (no other scene changes number); 되돌리기
+        puts it back as it was."""
+        note = self.scenes.delete(name)
+        self.offer_scene_undo(f"‘{name}’{obj(name)} 삭제했습니다.", note)
+        self.render()
+
+    def order_scenes(self):
+        """단축키 바꾸기…: the four slots (Ctrl+Shift+1 to 4) and the scenes with no number.
+        The keys stay on their rows and the scenes move between them (drag, or 위로 옮기기 and
+        아래로 옮기기, or Alt+Up and Alt+Down); 완료 keeps the new slots."""
+        book = self.scenes
+        sheet = Sheet(self.root, "장면 단축키", "장면 단축키", SCENE_ORDER_NOTE)
+        slots = [s.name if s else None for s in book.slots()]
+        rest = [s.name for s in book.scenes if not s.slot]
+        rows = sheet.list = SceneSlots(slots, rest, book.active)
+        sheet.box.addWidget(rows)
+        sheet.box.addSpacing(10)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        up = sheet.up_button = pill("위로 옮기기", lambda: rows.move(-1), role="paper")
+        down = sheet.down_button = pill("아래로 옮기기", lambda: rows.move(1), role="paper")
+        for button in (up, down):
+            line.addWidget(button)
+        line.addStretch(1)
+        sheet.box.addLayout(line)
+
+        def ends():
+            up.setEnabled(rows.can_move(-1))
+            down.setEnabled(rows.can_move(1))
+
+        rows.changed.connect(ends)
+        ends()
+
+        def accept():
+            sheet.accept()
+            if rows.arrangement() != (slots, rest):
+                self.say(book.arrange(*rows.arrangement()), tone="amber")
+                self.render()
+
+        _cancel, done = sheet.buttons(("취소", sheet.reject, False), ("완료", accept, True))
+        sheet.done_button = done
+        rows.setFocus()
+        sheet.open() if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else sheet.exec()
+        return sheet
+
+    def name_sheet(self, title, heading, name, verb, keep, store, setup=None):
+        """A sheet asking for a scene's name: the field (at most MAX_NAME characters), under
+        it what keeps the name from being used, and (saving) what the scene will hold.
+        store(name) runs on the default button and returns a note for the toolbar."""
+        sheet = Sheet(self.root, title, heading, SCENE_NOTE if setup else
+                      "이름은 메뉴와 툴바에 그대로 보입니다.")
+        if setup is not None:
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(16)
+            grid.setVerticalSpacing(6)
+            # Where the new scene lands: the first empty slot, or no number when all four
+            # are taken.
+            keys = shortcut(self.scenes.free_slot())
+            place = ("단축키", keys or f"없음 (네 번호가 모두 쓰이고 있습니다. "
+                                      f"{SCENE_ORDER.rstrip('…')}에서 바꿀 수 있습니다)")
+            for line, (part, words) in enumerate([*describe(setup, self.device_name), place]):
+                grid.addWidget(label(part, tone="quiet"), line, 0, Qt.AlignmentFlag.AlignTop)
+                value = label(words, tone="quiet" if part == "단축키" and not keys else None)
+                value.setWordWrap(True)
+                grid.addWidget(value, line, 1, Qt.AlignmentFlag.AlignTop)
+            grid.setColumnStretch(1, 1)
+            sheet.box.addLayout(grid)
+            sheet.box.addSpacing(18)
+        field = sheet.field = QLineEdit(name)
+        field.setMaxLength(MAX_NAME)
+        field.setPlaceholderText("예: 게임, 커버 녹음")
+        field.setAccessibleName("장면 이름")
+        sheet.box.addWidget(field)
+        sheet.box.addSpacing(6)
+        # One line kept for the reason, so the buttons never move when it comes and goes.
+        problem = sheet.problem = label("", kind="small", tone="amber")
+        problem.setFixedHeight(problem.fontMetrics().lineSpacing() + 2)
+        sheet.box.addWidget(problem)
+
+        def check():
+            why = name_problem(field.text(), self.scenes.names(), keep)
+            # An empty field is not an error yet: only the button waits for a name.
+            problem.setText("" if not field.text().strip() else why)
+            done.setEnabled(not why)
+            set_why(done, why)
+            return not why
+
+        def accept():
+            if not check():
+                return
+            sheet.accept()
+            self.say(store(field.text()), tone="amber")
+            self.render()
+
+        _cancel, done = sheet.buttons(("취소", sheet.reject, False), (verb, accept, True))
+        sheet.done_button = done
+        field.textChanged.connect(check)
+        field.returnPressed.connect(accept)
+        check()
+        field.selectAll()
+        field.setFocus()
+        sheet.open() if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else sheet.exec()
+        return sheet
 
     # --- services ----------------------------------------------------------------------------
     def voice_gain(self, value):
@@ -1119,9 +1962,14 @@ class Console:
         self.render()
 
     def toggle_share(self):
+        """The Chrome share switch (also 다시 켜기 and a scene's recall). Turning it on takes
+        the DLL's one loopback, so 키 찾기 stops listening first, as for a take; the toolbar
+        says so, since the analysis may be running on a page that is not shown."""
         if self.stereo.active:
             self.stereo.stop()
         elif self.app.state == "idle" and self.cable is not None and self.app.native_audio:
+            if self.release_loopback():
+                self.say(KEYFIND_STOPPED, tone="amber")
             try:
                 self.stereo.start(self.cable)
                 if self.app.mirror_output:
@@ -1161,6 +2009,8 @@ class Console:
                     self.stop_voice()
                     self.app.show_warning("동시 듣기 중지", "출력 장치 연결을 확인하세요.")
             source, sink = cable_pair(devices)
+            if self.cable is None or self.cable_wait:
+                self.find_cable()  # VB-CABLE installed while the app runs
             disconnected = self.cable is None or source is None or sink is None
             if self.preview.active:
                 if (disconnected or not self.preview.stream.active
@@ -1201,6 +2051,9 @@ class Console:
             return
         self.closed = True
         self.root.after_cancel(self.tick_id)
+        self.badge.close()
+        if self.keyfind is not None:
+            self.keyfind.close()
         self.stop_preview(restore=False)
         self.stereo.stop()
         if self.host:
@@ -1210,6 +2063,15 @@ class Console:
 
     # --- every tick ----------------------------------------------------------------------------
     def render(self):
+        if self.scenes.partial is not None and not self.finishing:
+            # A device a scene's load left out is back: the rest of the scene first (it
+            # renders what it did).
+            self.finishing = True
+            try:
+                if self.finish_scene():
+                    return
+            finally:
+                self.finishing = False
         app, v = self.app, self.view
         snapshot = routing(self)
         opened = snapshot.live
@@ -1250,12 +2112,25 @@ class Console:
         self._status(status, tone, *status_ring(app.state == "recording", bool(sent), live,
                                                 bool(opened.preview), peak),
                      more_tone="red" if app.state == "recording" else "")
+        name, matches = self.scenes.state(self)
+        scene = self.scenes.scene(name) if name else None
+        self.scene_button.show_scene(name, not matches, self.scenes.missing(self),
+                                     self.scenes.drift(self, self.device_name),
+                                     self.scenes.returned(self), WAIT.get(app.state, ""),
+                                     shortcut(scene.slot) if scene else "")
+        # A change by hand ends 불러오기 전으로 되돌리기, in the menu and beside the notice.
+        if not self.scenes.undoable(self) and self.scene_undo_kind == "recall":
+            self.clear_scene_undo()
+        if self.cable_back and snapshot.available and enabled and v.cable_index is not None:
+            self.cable_found()
         busy = app.monitor_on or self.stereo.active or self.preview.active
         if busy and self.undo:
             self.clear_undo()  # something is on again: 다시 켜기 would no longer mean "as before"
         stop_look(self.stop_button, busy=busy, undo=bool(self.undo))
         if self.video and self.on_page(self.video.frame):
             self.video.update(snapshot)
+        if self.keyfind and self.on_page(self.keyfind.frame) and self.keyfind.state != "listening":
+            self.keyfind.update()  # a take starting or ending opens or shuts 분석 시작
         if self.host:
             audible = any(d.sounding for d in snapshot.devices.values())
             cable_audio = snapshot.sink is not None and snapshot.sink.level > AUDIBLE_PEAK
@@ -1277,6 +2152,11 @@ class Console:
             role = "record"  # a fault: the ring turns red with nothing measured
         self.sidebar.show_status(text, tone, role, fraction, more_tone)
         self.toolbar.show_status(text, tone, role, fraction)
+        # The same ring on the taskbar button, for a glance from a game (qtui.taskbar).
+        sentence = text.partition("\n")[0]
+        if more_tone == "red":  # recording: its timer stays off the badge's words
+            sentence = f"녹음 중, {sentence}"
+        self.badge.show(role, sentence)
 
     def _render_controls(self, snapshot, enabled, causes=(), lead=None):
         """The cards' controls: the popups mirror the controller's pickers; a switch shows
@@ -1398,10 +2278,10 @@ class Console:
         self.paths = routes(state, local_name, available=destinations)
         if missing_output:
             explain = DETACHED
+        # Where Chrome plays is the Chrome card's own line ("… 에서 재생 중"), so the warning
+        # line does not repeat it: it speaks only to warn or to say what to do.
         if self.paths.direct:
             explain = "Chrome이 가상 마이크로 직접 재생 중입니다. 공유를 꺼도 소리가 들어갈 수 있습니다."
-        elif self.paths.other and not self.paths.local and explain in (GUIDE, hint) and not causes:
-            explain = "Chrome 재생 장치: " + ", ".join(self.paths.other)
         if opened.preview:
             explain = "CABLE Output을 그대로 듣는 중입니다. Chrome 원래 소리도 함께 들릴 수 있습니다."
         self.explain.configure(text=explain, tip=ENGINE_DETAIL if explain == ENGINE_HINT else "")
@@ -1426,7 +2306,7 @@ class Console:
             mic=device_title(mic_row) if mic_row else mic, local=local_name,
             voice_on=snapshot.audible, virtual=opened.voice, stereo_on=snapshot.music,
             voice_peak=v.level if live else 0, chrome_peak=self.stereo.peak,
-            cable_peak=cable.level if cable else 0, cable_available=available, effect=effect,
+            cable_peak=snapshot.sink.level if snapshot.sink else None, cable_available=available, effect=effect,
             input_db=app.monitor.input_db() if live else None, virtual_db=levels.get("Cable"),
             local_peak=local_device.level if local_device else 0, paths=self.paths, local_db=levels.get("Local"),
             dual=bool(opened.local and opened.voice),
@@ -1442,11 +2322,36 @@ class Console:
         self._render_cards(snapshot, apps, missing_output, live)
         self._render_apps(others)
         self._render_summary(snapshot, apps)
+        self._render_hush(causes)
         self.stations.set_rows(rows)
         if self.device_hint.isHidden() == bool(rows):
             self.device_hint.setVisible(bool(rows))
         if self.devices_note.isHidden() == (not rows):
             self.devices_note.setVisible(not rows)
+
+    def _render_hush(self, causes):
+        """While a missing device leads the warning line (no mic, or no output at all), what
+        waits on it dims into the ground: the cards downstream of it, their off connectors
+        and the summary parts they feed. The yellow line and the card that holds 새로고침 stay
+        lit, so the eye goes straight to the fix; a sound that really runs stays lit too.
+        With no output at all every card waits: nothing can be heard or sent anywhere."""
+        lead = lead_cause(self.app, causes)
+        said = {cause: words for cause, words, _tone in causes}
+        nowhere = lead in ("mic", "output") and said.get("output") == NO_OUTPUT
+        board = self.diagram
+        quiet = set(board.cards) if nowhere else {"tune", "virtual"} if lead == "mic" else set()
+        if self.voice_card.side.currentWidget() is self.mic_fix:
+            quiet.discard("voice")
+        if getattr(self, "output_gone", False):
+            quiet.discard("outputs")
+        quiet -= {"outputs" if end.startswith("lane") else end
+                  for seg in board.segments if seg.on for end in (seg.src, seg.dst)}
+        board.hush(quiet)
+        parts = {1, 2} if nowhere else set()
+        if "virtual" in quiet:
+            parts.add(0)
+        self.summary.hush(parts)
+        self.key_hush.hold(nowhere)
 
     def _apps(self, state):
         """The apps playing through Windows now: (code, name, where it plays, Chrome?), Chrome
@@ -1509,8 +2414,10 @@ class Console:
         self.voice_card.show_side(self.mic_fix if no_mic or spot.missing else self.voice_side)
 
         spot = spots["tune"]
-        self.tune_card.level.set_reading(app.monitor.output_db() if live else None, spot.detail,
-                                         VOICE, live)
+        # Tuning, the caption names what the ring measures (the popup above already names the
+        # preset); otherwise it says why nothing is tuned (꺼짐, 원음 통과 or 대기).
+        self.tune_card.level.set_reading(app.monitor.output_db() if live else None,
+                                         "출력 레벨" if spot.on else spot.detail, VOICE, live)
         monitor = app.monitor
         if not app.autotune_ready:
             words = ENGINE_SHORT
@@ -1542,12 +2449,17 @@ class Console:
         spot = spots["virtual"]
         self.virtual_code.paint(spot.on)
         self.virtual_card.set_title(spot.title)
-        self.listeners.configure(text=spot.note if not spot.missing else NO_CABLE.split(". ")[0] + ".")
+        # Missing, the status line says VB-CABLE is not there and the way out, the whole
+        # warning sentence on hover; the title keeps the card's name.
+        line = self.cable_line() if spot.missing else spot.note
+        self.listeners.configure(text=line, tip=NO_CABLE if line == CABLE_MISSING else "")
         polish_tone(self.listeners, "" if spot.live else "quiet")
         known = self.paths.receivers is not None and not spot.missing
         if self.listeners_button.isHidden() == known:
             self.listeners_button.setVisible(known)
-        self.virtual_card.level.set_reading(spot.db, spot.detail, spot.color or VIRTUAL, spot.on)
+        # Sending with no reading of CABLE Input: say so, never an empty dash or a made-up level.
+        self.virtual_card.level.set_reading(spot.db, spot.detail, spot.color or VIRTUAL, spot.on,
+                                            unread=UNREAD if spot.on else "")
         target = spot.target.replace("최종 입력 ", "").replace(", ", "\n")
         if self.target_note.text() != target:
             self.target_note.setText(target)
@@ -1564,6 +2476,8 @@ class Console:
         for index, row in enumerate(card.rows):
             spot = board.spots.get(f"lane{index}")
             name = lanes[index] if index < len(lanes) else ""
+            if index:
+                card.show_rule(index, bool(spot and (spot.title or spot.detail)))
             if spot is None or not spot.title:
                 row.show_device(spot.detail if spot else "", "", empty=True)
                 continue
@@ -1575,7 +2489,7 @@ class Console:
         # One 새로고침 on the page: in the card whose device is missing (내 목소리's first),
         # else over Windows 장치. F5 does the same everywhere.
         mic_fix = self.voice_card.side.currentWidget() is self.mic_fix
-        gone = board.spots["lane0"].missing and not lanes and not mic_fix
+        gone = self.output_gone = board.spots["lane0"].missing and not lanes and not mic_fix
         card.rows[0].show_side(self.output_fix if gone else self.output_volume)
         if self.refresh.isHidden() != (mic_fix or gone):
             self.refresh.setVisible(not (mic_fix or gone))
@@ -1593,6 +2507,9 @@ class Console:
         elif seg is None and not why:
             why = NO_EARPHONES
         self.local.show_state(on, usable, why=why)
+        # No output at all: the row is a placeholder (출력 장치 없음), with no switch to offer.
+        card.rows[0].show_switch(bool(lanes))
+        self._feedback(0, self.local, snapshot)
         voice_name = f"{first}에서 내 목소리 듣기" if lanes else "내 목소리 듣기"
         if self.local.accessibleName() != voice_name:
             self.local.setAccessibleName(voice_name)
@@ -1607,9 +2524,26 @@ class Console:
             voice_name = f"{card.rows[1].name.full()}에서 내 목소리 듣기"
             if self.branch.accessibleName() != voice_name:
                 self.branch.setAccessibleName(voice_name)
+        self._feedback(1, self.branch, snapshot)
         more = [self.device_name(n) for n, d in snapshot.devices.items()
                 if d.sounding and n not in lanes and not is_cable(n)]
         card.show_more(more)
+
+    def _feedback(self, index, switch, snapshot):
+        """A device Windows reports as speakers: my voice there can reach the mic and howl.
+        Its row says so in yellow as the 목소리 switch is about to be pressed (OutputRow), and
+        the switch's description says it to a screen reader. Any other device (earphones,
+        a monitor, a line out Windows cannot see past) says nothing."""
+        lanes = self.diagram.lanes
+        name = lanes[index] if index < len(lanes) else ""
+        device = snapshot.devices.get(name) if name else None
+        risky = device is not None and device.listener == LISTENERS[SPEAKERS]
+        self.output_card.rows[index].show_risk(FEEDBACK if risky else "",
+                                                FEEDBACK_WHY if risky else "")
+        if switch.isEnabled():  # off for a reason, the description is that reason (set_why)
+            said = FEEDBACK_WHY if risky and not switch.isChecked() else ""
+            if switch.accessibleDescription() != said:
+                switch.setAccessibleDescription(said)
 
     def _volume(self, button, index):
         """An output's 음량 button says the device's Windows volume (or 음소거)."""
@@ -1631,25 +2565,55 @@ class Console:
                 if app.autotune_on and preset and preset.strength and snapshot.voice else "")
         part = send_part(self.paths.receivers, snapshot.available, muted, snapshot.voice,
                          snapshot.music, self.paths.direct, tune)
-        self.summary.show_part(0, part.title, part.main, part.detail, part.voice, part.chrome)
+        self.summary.show_part(0, part.title, part.main, part.detail, part.voice, part.chrome,
+                               listener=part.listener)
 
-        spot = board.spots["lane0"]
-        lane = board.lanes[0] if board.lanes else ""
-        here = [name for _, name, where, _ in apps if lane and lane in where]
-        windows = next((s for s in board.segments if s.key == "win0"), None)
-        if windows is not None and windows.on and not here:
-            here = ["다른 앱 소리"]
-        voice = any(s.on and s.src == "tune" and s.dst == "lane0" for s in board.segments)
+        # Every device my voice (or the final listen) is heard on, the one that sounds first;
+        # with neither on any, the first row's device.
+        def heard(index, sources=("tune", "virtual")):
+            return any(s.on and s.src in sources and s.dst == f"lane{index}"
+                       for s in board.segments)
+
+        rows = [i for i, lane in enumerate(board.lanes) if lane and heard(i)]
+        if not rows and board.lanes:
+            rows = [0]
+
+        def sounding(index):
+            device = snapshot.devices.get(board.lanes[index])
+            return bool(device and device.sounding)
+
+        # Each device by what it really plays: my voice and the final listen by their lit
+        # lines to it, the apps by the device they play on (summary band: real paths only).
         listen = board.segment("preview")
-        device = snapshot.devices.get(lane)
-        part = listen_part(spot.title if lane else "", voice, here, bool(listen and listen.on),
-                           bool(device and device.muted), self.paths.receivers)
-        self.summary.show_part(1, part.title, part.main, part.detail, part.voice, part.chrome)
+        listening = bool(listen and listen.on)
 
-        if self.video:
-            mode, mic, chat = self.video.mode.current(), self.video.mic.current(), self.video.chat.current()
-        else:
-            mode, mic, chat = 0, 0, 0
+        def hears(index):
+            lane = board.lanes[index]
+            here = []
+            for _, name, where, _ in apps:
+                if lane in where and name not in here:
+                    here.append(name)
+            if not here and any(s.on and s.key == f"win{index}" for s in board.segments):
+                here = ["다른 앱 소리"]
+            # The final listen plays where its line lands (or, with no line lit, the device
+            # the part names, as before).
+            fed = heard(index)
+            return Heard(board.spots[f"lane{index}"].title, heard(index, ("tune",)), tuple(here),
+                         listening and (heard(index, ("virtual",)) or not fed))
+
+        heard_on = [hears(i) for i in rows]
+        # The device the apps play on leads (its title), then the one that sounds.
+        order = sorted(range(len(rows)), key=lambda k: (not heard_on[k].apps,
+                                                       not sounding(rows[k])))
+        heard_on = [heard_on[k] for k in order]
+        devices = [snapshot.devices.get(board.lanes[rows[k]]) for k in order]
+        part = listen_part(heard_on, muted=bool(devices) and all(d and d.muted for d in devices),
+                           receivers=self.paths.receivers)
+        self.summary.show_part(1, part.title, part.main, part.detail, part.voice, part.chrome,
+                               listener=part.listener)
+
+        mode, mic, chat = (keys.index(key) for keys, key in zip(RECORD_KEYS, self.record_picks(),
+                                                                strict=True))
         voice = snapshot.voice and not muted
         chrome = snapshot.music and not muted
         pick = ("off", "cable", "raw")[max(0, mic)]
@@ -1660,7 +2624,7 @@ class Console:
         source = ("꺼짐", "가상 마이크", "실제 마이크")[max(0, mic)]
         part = record_part(rows, audio, source, "" if mode == 2 else capture_off(self.capture, pick))
         self.summary.show_part(2, part.title, part.main, part.detail, part.voice, part.chrome,
-                               part.tone)
+                               part.tone, listener=part.listener)
 
 
 def status_sentence(sent, heard, live):
@@ -1703,7 +2667,7 @@ def map_causes(desk, snapshot, sent):
         # input, never a place to listen) leaves no earphones or speakers.
         causes.append(("output", NO_EARPHONES if app.outputs else NO_OUTPUT, "amber"))
     if app.native_audio and desk.endpoints is not None and not snapshot.available:
-        causes.append(("cable", NO_CABLE, "amber"))
+        causes.append(("cable", desk.cable_sentence(), "amber"))
     return causes
 
 

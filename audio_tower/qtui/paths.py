@@ -3,12 +3,11 @@ connectors between the cards, around one centre axis: where a sound starts (소�
 it passes through (거치는 곳), where it is heard (들리는 곳).
 
     소리 나는 곳         거치는 곳              들리는 곳
-    [V 내 목소리] ──── [튠] ──────────────── [M 가상 마이크] ╌╮
-                          ╲                       │ 최종 듣기   ╎
-    [C Chrome] ──── [앱 소리 출력] ─────────── [듣는 장치      ]  ╎
-          ╎          ╱       ╲─────────────── [ 기기 1 목소리 ⏻]  ╎
-    [다른 앱  ] ────╯         ╲────────────── [ 기기 2 목소리 ⏻]  ╎
-     ╰╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 공유 꺼짐 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╯
+    [V 내 목소리] ──── [튠] ──────────────── [M 가상 마이크]
+          공유 꺼짐       ╲                       │ 최종 듣기
+    [C Chrome] ──── [앱 소리 출력] ─────────── [듣는 장치      ]
+                     ╱       ╲─────────────── [ 기기 1 목소리 ⏻]
+    [다른 앱  ] ────╯         ╲────────────── [ 기기 2 목소리 ⏻]
 
 Three rows in the first column (my voice, Chrome, the other apps: every source on the left),
 two in the others, around the centre axis. The cards are ordered so the paths the owner runs
@@ -16,8 +15,9 @@ every day never cross: the voice row on top runs straight into the virtual mic, 
 run into 앱 소리 출력 (the Windows default output) and on to the device rows of 듣는 장치, a
 device list: one row per output that matters now, each with its own port, so a connector
 lands on the row of the device it reaches. Chrome's share to the virtual mic, the one path
-that would have to cross the others, leaves Chrome's foot, goes round the other apps' card
-and under the board, and climbs into the virtual mic from below, its word on the centre axis.
+that would have to cross the others, is drawn while off as a short stub out of Chrome's head
+with its word (공유 꺼짐); its whole way (round 내 목소리, over the top row and down into the
+virtual mic) shows while it runs, and on hover or keyboard focus of the stub.
 
 scene() turns the console's readings into what the cards and connectors say, with no
 geometry; Board draws it. Truth rules from the console: a connector is drawn only for a path
@@ -31,14 +31,14 @@ import math
 import time
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QFontMetrics,
     QFontMetricsF,
     QPainter,
     QPainterPath,
     QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QFrame,
@@ -51,13 +51,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.levels import dbfs
 from ..core.meter_text import db_label, send_level, send_target
 from ..core.routes import Output, output_lane, second_lane
-from ..ui.routing import obj, subject, toward
+from ..ui.routing import NO_LISTENER, obj, subject, toward
 from . import theme
-from .app_mixer import Elided
-from .kit import Card, Motion, Ring, ease_out, key_focus, separator
+from .app_mixer import Code, Elided, app_glyph, faded
+from .kit import (
+    Card,
+    Fade,
+    Hush,
+    Motion,
+    PlayState,
+    Ring,
+    ease_out,
+    key_focus,
+    paint_flash,
+    separator,
+)
 from .theme import (
+    AMBER,
     BG,
     CHROME,
     IDLE_RING,
@@ -87,12 +100,18 @@ ROWS = {"voice": 0, "tune": 0, "virtual": 0, "chrome": 1, "windows": 1, "outputs
 # fixed, whatever the state.
 LIST_H = 214
 HEIGHTS = {"apps": LIST_H, "outputs": LIST_H}
+# The 가상 마이크 card's status line without VB-CABLE (its title stays 가상 마이크).
+NO_CABLE_STATE = "VB-CABLE 없음"
 # Inside a list card: where its rows start under the header (the card's top margin, the
 # header and the space under it), and the device rows of 듣는 장치 with the hairline between.
 LIST_TOP = 1 + 14 + 26 + 8  # the card's 1 px edge, its margin, the header, the space
 OUT_ROW, OUT_RULE = 52, 9
 OUT_SLOTS = 2  # what scene() can draw: my voice's device and the one more output
 APP_ROW, APP_SLOTS = 30, 5  # four apps, then 외 N개
+# A short window's board (Board.short): 다른 앱 keeps three row slots (two apps, then 외 N개)
+# and 듣는 장치 is as tall as the other cards, its 장치 추가… moved up into its header.
+SHORT_APP_SLOTS = 3
+SHORT_APPS_H = LIST_TOP + SHORT_APP_SLOTS * APP_ROW + 14 + 1  # the rows, the bottom margin and edge
 
 # What each switchable connector joins, for its tooltip and a screen reader.
 EDGE_NAMES = {
@@ -282,7 +301,9 @@ def scene(mic, local, voice_on, virtual, stereo_on, voice_peak, chrome_peak, cab
             s.segments.append(Segment("windows", key, CHROME, state.windows, f"win{index}",
                                       "음소거" if out.muted else ""))
     if len(rows) < 2:
-        add(Spot("lane1", "", "다른 출력 장치 없음"))
+        # With no device at all the first row already says so (출력 장치 없음, 새로고침):
+        # the second slot stays empty rather than say it again.
+        add(Spot("lane1", "", "" if drawn[0] is None else "다른 출력 장치 없음"))
     if moved:
         s.segments.append(Segment("tune", "lane0", VOICE, False, "voice_home", "되돌리기"))
     elif local and not missing_output and local_switch:
@@ -307,7 +328,10 @@ def scene(mic, local, voice_on, virtual, stereo_on, voice_peak, chrome_peak, cab
 
     # ---- Chrome and the other apps
     chrome_on = playing or stereo_on
-    s.segments.insert(0, Segment("chrome", "windows", CHROME, playing))
+    # Off, a line still says so (The Grey Is Off Rule): nothing plays there, or the one app
+    # that plays is muted.
+    s.segments.insert(0, Segment("chrome", "windows", CHROME, playing,
+                                 label="" if playing else "재생 없음"))
     where = ([local] if paths.local else []) + [n for n in paths.other]
     titles = ", ".join(device(n).title for n in where)
     add(Spot("chrome", "Chrome",
@@ -319,39 +343,53 @@ def scene(mic, local, voice_on, virtual, stereo_on, voice_peak, chrome_peak, cab
     # line into the Windows default lit while any of them plays.
     add(Spot("apps", "다른 앱", f"재생 중 {len(apps_playing)}" if apps else "", bool(apps_playing),
              CHROME if apps_playing else None))
-    s.segments.insert(1, Segment("apps", "windows", CHROME, bool(apps_playing), "apps"))
+    apps_word = ("" if apps_playing else "음소거" if any(a.playing for a in apps)
+                 else "재생 없음")
+    s.segments.insert(1, Segment("apps", "windows", CHROME, bool(apps_playing), "apps",
+                                 apps_word))
     if direct:
         # A Windows session routed to CABLE Input: independent of the share switch.
         s.segments.append(Segment("windows", "virtual", VIRTUAL, True, label="직접 재생"))
+    # Without VB-CABLE neither can run: the word says it cannot (못 함), not that it is off.
     s.segments.append(Segment("chrome", "virtual", VIRTUAL, stereo_on, "share",
-                              "" if stereo_on else "공유 꺼짐" if cable_available and not paths.direct
-                              else ""))
+                              "" if stereo_on else "공유 못 함" if not cable_available
+                              else "" if paths.direct else "공유 꺼짐"))
     s.segments.append(Segment("tune", "virtual", VIRTUAL, shared, "virtual",
-                              "" if shared or not (voice_on and cable_available) else "송출 꺼짐"))
+                              "" if shared else "송출 못 함" if not cable_available
+                              else "송출 꺼짐" if voice_on else ""))
 
     # ---- the virtual mic and the apps that opened it
-    source, _value = send_level(virtual_db, shared, stereo_on or direct)
+    # What goes into CABLE Input: the volume host's reading, else Windows' own meter on CABLE
+    # Input (a peak; 0 is silence). Neither one read: None, and the card says it cannot read.
+    sent_db = (virtual_db if virtual_db is not None
+               else None if cable_peak is None else dbfs(min(1.0, float(cable_peak))))
+    source, _value = send_level(sent_db, shared, stereo_on or direct)
     source = source.replace(" + ", "와 ")
     cable_on = sending and not cable_muted
+    # The card keeps its name in every state; what it is doing is its status line's.
+    title = "가상 마이크"
     if not cable_available:
-        title, detail = "VB-CABLE 없음", "설치 필요"
+        # Said once, on this card: the status line, then the way out (the rest of that line
+        # and the install guide's button). The ring has nothing to read, so its caption stays
+        # empty.
+        detail = ""
     elif cable_muted:
-        title, detail = "가상 마이크", "음소거"
+        detail = "음소거"
     elif not sending:
-        title, detail = "가상 마이크", "송출 대기"
+        detail = "송출 대기"
     else:
-        title, detail = "가상 마이크", source
+        detail = source
     names = paths.receivers
     connected = bool(names) and cable_available
     listeners = "확인 중" if names is None else "듣는 앱 없음"
     if not cable_available:
-        listeners = ""
+        listeners = NO_CABLE_STATE
     if connected:
         first = names[0] + (f" 외 {len(names) - 1}개 앱" if len(names) > 1 else "")
         listeners = f"{first}{subject(first)} 듣는 중"
     guide, tone = send_target(virtual_db if cable_on else None)
     add(Spot("virtual", title, detail, cable_on, RED if cable_muted else VIRTUAL if cable_on else None,
-             virtual_db if cable_on else None, cable_peak if cable_on else 0,
+             sent_db if cable_on else None, (cable_peak or 0) if cable_on else 0,
              not cable_available, note=listeners, live=connected and cable_on,
              target=guide.replace(" dBFS", " dB") if cable_available else "",
              note_tone={"ok": "voice"}.get(tone, "")))
@@ -564,6 +602,9 @@ class Route:
     order: tuple = (0.0, 0.0)  # where it sits in the keyboard's reading order
     plate: QRectF | None = None  # its word's pill, also a hit target for it
     text: str = ""  # its word as drawn (cut to the room)
+    # A stub's whole way (the share while off): shown on hover or focus, and as it drains.
+    full: QPainterPath | None = None
+    full_points: list | None = None
 
 
 # --- the board -----------------------------------------------------------------------------
@@ -580,10 +621,18 @@ class Board(QWidget):
     chosen = Signal(str, str)  # ("edge", key): a click or Space on a connector
 
     CARD_H = 188
-    GAP = 48  # between two rows: room for the final listen's line and the share's way round
-    TOP = 30  # the column names over the top row
-    LOOP = 38  # under the other apps' card: the share's way round
-    # The share (and a direct send) climb right of the last column; the same each side.
+    GAP = 48  # between two rows: room for the final listen's line and the share's stub
+    # On a short window (Board.short) the board closes up so 다른 앱 shows whole over the
+    # summary band: the first two rows close to SHORT_GAP (the share's stub still shows), the
+    # list cards compact (SHORT_APPS_H; 듣는 장치 as tall as the others), and 다른 앱 rises to
+    # SHORT_UNDER under Chrome. Chrome's sound sent straight into CABLE Input runs 16 under
+    # 앱 소리 출력 and 듣는 장치, right of 다른 앱, so the closer row never meets it.
+    SHORT_GAP = 36
+    SHORT_UNDER = 24
+    TOP = 30  # the column names over the top row, and the share's way over it
+    OVER = 20  # where the running share crosses over the top row (under the column names)
+    # The share climbs left of the first column, a direct send right of the last; the same
+    # room each side.
     LEFT = RIGHT = 38
     GUTTER = 76  # the least room between two columns, where the connectors bend
     MAX_GUTTER = 120  # the most: wider, the three columns stop reading as one drawing
@@ -592,11 +641,13 @@ class Board(QWidget):
     # Between two connectors leaving one side of a card for other rows: room for a word
     # between them (18px plate, 9px clear of each line, so no word covers another's band).
     SPREAD = 36
-    CHANNEL = 22  # between two connectors running along one gutter
+    CHANNEL = 36  # between two connectors running along one gutter: a word's room again
     BEND = 16  # a connector's corners
-    WAY = 18  # between the share and a direct send where they run side by side
-    HIT = 8  # a connector takes a click this far either side of its line
+    HIT = 12  # a connector takes a click this far either side of its line (the nearer wins)
     CLEAR = HIT + 1  # a word's plate keeps off every other line's hit band
+    # A list card's line leaves from its header row (the card's title and count), never from
+    # one of its rows: 다른 앱's line carries every app, not the one whose row is mid-card.
+    HEAD_PORT = 26
     # The widest the board draws: past it the columns stay together, centred.
     MAX_WIDTH = LEFT + RIGHT + 3 * MAX_CARD + 2 * MAX_GUTTER
 
@@ -625,19 +676,78 @@ class Board(QWidget):
         self.stopped: dict = {}
         # Connectors drawing in and draining, on the shared frame clock (kit.Motion).
         self.animator = Motion(self._animate)
-        height = self.TOP + 2 * (self.CARD_H + self.GAP) + LIST_H + self.LOOP
-        self.setFixedHeight(height)
+        # The cards that wait on a missing device (hush()), dimmed into the ground with their
+        # off connectors, and how far those connectors are dimmed now (1 at full).
+        self.hushes: dict[str, Hush] = {}
+        self.hushed: set[str] = set()
+        self.dimmed: set[str] = set()
+        self.quiet = Fade(self, lambda _value: self.update())
+        self.is_short = False
+        self.first_gap = self.GAP  # between the first two rows (SHORT_GAP when short)
+        self.heights = HEIGHTS  # the list cards' (SHORT_APPS_H and CARD_H when short)
+        self.setFixedHeight(self.full_height())
         self.setMinimumWidth(self.LEFT + self.RIGHT + 3 * 300 + 2 * self.GUTTER)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self):
         return QSize(1200, self.height())
 
+    @classmethod
+    def full_height(cls):
+        return cls.TOP + 2 * cls.CARD_H + 2 * cls.GAP + LIST_H
+
+    @classmethod
+    def short_height(cls):
+        return cls.TOP + 2 * cls.CARD_H + cls.SHORT_GAP + cls.SHORT_UNDER + SHORT_APPS_H
+
+    def short(self, short):
+        """On a short window the board closes up (see SHORT_GAP) and its list cards compact.
+        The height follows the window only, never a state: nothing moves while the window
+        keeps its size."""
+        if short == self.is_short:
+            return
+        self.is_short = short
+        self.first_gap = self.SHORT_GAP if short else self.GAP
+        self.heights = {"apps": SHORT_APPS_H, "outputs": self.CARD_H} if short else HEIGHTS
+        for key in ("apps", "outputs"):
+            card = self.cards.get(key)
+            if hasattr(card, "short"):
+                card.short(short)
+        self.setFixedHeight(self.short_height() if short else self.full_height())
+        self._place()
+
+    def row_top(self, row):
+        under = self.SHORT_UNDER if self.is_short else self.GAP
+        return self.TOP + (0, self.CARD_H + self.first_gap,
+                           2 * self.CARD_H + self.first_gap + under)[row]
+
     # --- cards ----------------------------------------------------------------------------
     def put(self, key, card):
         card.setParent(self)
         self.cards[key] = card
+        self.hushes[key] = Hush(card)
         self._place()
+
+    def hush(self, keys):
+        """Dim the cards named (and every off connector that meets one) into the ground: while
+        a missing device keeps them from doing anything, the card that holds the fix and the
+        warning line are what the eye finds. A lit connector, a sound that really runs, is
+        never dimmed. The rest come back as the device does."""
+        keys = set(keys)
+        if keys == self.hushed:
+            return
+        for key, hush in self.hushes.items():
+            hush.hold(key in keys)
+        if keys:
+            self.dimmed = keys  # kept while they come back, so their connectors ease up too
+        self.hushed = keys
+        self.quiet.to(Hush.LEVEL if keys else 1.0, Hush.DIM_S if keys else Hush.LIFT_S)
+        self.update()
+
+    def is_hushed(self, seg) -> bool:
+        """An off connector that meets a dimmed card (a device row is its 듣는 장치's)."""
+        ends = {"outputs" if end.startswith("lane") else end for end in (seg.src, seg.dst)}
+        return not seg.on and self.quiet.value < 1 and bool(ends & self.dimmed)
 
     def _place(self):
         w = self._placed = self.width()
@@ -651,8 +761,8 @@ class Board(QWidget):
         for column, keys in enumerate(COLUMNS):
             x = left + column * (card + gutter)
             for key in keys:
-                y = self.TOP + ROWS[key] * (self.CARD_H + self.GAP)
-                self.boxes[key] = QRectF(x, y, card, HEIGHTS.get(key, self.CARD_H))
+                y = self.row_top(ROWS[key])
+                self.boxes[key] = QRectF(x, y, card, self.heights.get(key, self.CARD_H))
         # The device rows of 듣는 장치: where their connectors land.
         out = self.boxes["outputs"]
         for index in range(OUT_SLOTS):
@@ -709,6 +819,7 @@ class Board(QWidget):
             self.hover = None
         if self.cursor not in keys:
             self.cursor = None
+        self._mark()
         if (self.started or self.stopped) and not self.animator.isActive():
             self.animator.start()
         self._route()
@@ -767,7 +878,9 @@ class Board(QWidget):
             return
         # The levels change every tick, the drawing only when a connector or its word comes or
         # goes (or the width changes): routes once worked out are kept for the next time.
-        shape = (self.width(), tuple((seg.key, seg.src, seg.dst, seg.label) for seg in self.segments))
+        shape = (self.width(), tuple((seg.key, seg.src, seg.dst, seg.label,
+                                      seg.on if seg.key == "share" else None)
+                                     for seg in self.segments))
         kept = self._kept.get(shape)
         if kept is not None:
             self.routes = {id(seg): route for seg, route in zip(self.segments, kept, strict=True)}
@@ -817,8 +930,9 @@ class Board(QWidget):
                 for i, seg in enumerate(below):
                     ports[(id(seg), "right")] = (box.right(), bottom + (i + 1) * self.SPREAD)
             else:
+                middle = box.top() + self.HEAD_PORT if card == "apps" else box.center().y()
                 for i, (_, seg) in enumerate(bending):
-                    y = box.center().y() + (i - (len(bending) - 1) / 2) * self.SPREAD
+                    y = middle + (i - (len(bending) - 1) / 2) * self.SPREAD
                     ports[(id(seg), "right")] = (box.right(), y)
         # Channels: the connectors that bend share their gutter, CHANNEL apart around its
         # middle. Going down, the one landing lowest turns first (leftmost); going up, the one
@@ -838,45 +952,44 @@ class Board(QWidget):
             segs.sort(key=rank)
             for i, seg in enumerate(segs):
                 channels[id(seg)] = (x1 + x2) / 2 + (i - (len(segs) - 1) / 2) * self.CHANNEL
-        way = self.WAY
         for seg in self.segments:
             src, dst = self.boxes[seg.src], self.boxes[seg.dst]
+            full = None
             if seg.key == "share":
-                # The long way round, where nothing else runs. Chrome and the other apps both
-                # reach 앱 소리 출력, and the voice bends from the tuner down to my devices, so
-                # inside the board the virtual mic is walled off from Chrome. The share leaves
-                # Chrome's foot (the mirror of its port on the virtual mic), goes left round the
-                # other apps' card and under it, climbs past their line into the row gap under
-                # 앱 소리 출력, runs under 듣는 장치, up its right side, hugging it, into the gap
-                # over it, and up into the virtual mic. Its word sits on the centre axis.
-                apps, hub, out = self.boxes["apps"], self.boxes["windows"], self.boxes["outputs"]
-                start, end = src.left() + 44, dst.right() - 44
-                between = (src.bottom() + apps.top()) / 2
-                outside = apps.left() - 14
-                below = apps.bottom() + self.LOOP / 2
-                climb = hub.left() + 44
-                # A direct send runs inside this way round, WAY apart from it.
-                under = max(hub.bottom(), out.bottom()) + 16 + way
-                right = out.right() + 12 + way
-                gap = (dst.bottom() + out.top()) / 2 - way / 2
-                path = rounded([(start, src.bottom()), (start, between), (outside, between),
-                                (outside, below), (climb, below), (climb, under), (right, under),
-                                (right, gap), (end, gap), (end, dst.bottom())],
-                               [14, 14, 14, 14, 14, 12 + way, 12 + way, 6])
-                anchor, room = (hub.center().x(), under), hub.width() - 100
+                # Chrome and the other apps both reach 앱 소리 출력, and the voice bends from
+                # the tuner down to my devices, so inside the board the virtual mic is walled
+                # off from Chrome: the one way that crosses nothing is round the outside. Out
+                # of Chrome's head over its 공유 switch into the row gap, left round 내 목소리,
+                # over the top row and down into the virtual mic. While it is off only its
+                # first piece is drawn, a stub up to its word; the whole way shows on hover or
+                # focus.
+                voice = self.boxes["voice"]
+                x0, gap = src.right() - 44, (voice.bottom() + src.top()) / 2
+                # The stub's word, high in the gap: the stub shows under it (a short window's
+                # closer gap lifts it, so the stub still shows).
+                word = voice.bottom() + min(14, (src.top() - voice.bottom()) * .4)
+                outside = voice.left() - 16
+                end = dst.left() + 44
+                full = rounded([(x0, src.top()), (x0, gap), (outside, gap), (outside, self.OVER),
+                                (end, self.OVER), (end, dst.top())], [12, 12, 10, 10])
+                anchor, room = (x0, word), 0
+                if seg.on:
+                    path, full = full, None
+                else:
+                    path = QPainterPath(QPointF(x0, src.top()))
+                    path.lineTo(x0, word)
             elif direct(seg):
                 # Chrome playing straight into CABLE Input, through Windows: it cannot cross
-                # the voice's bend to my devices, so it runs inside the share's way round,
-                # under 듣는 장치 and up its right side into the virtual mic from below.
+                # the voice's bend to my devices, so it runs under 듣는 장치 and up its right
+                # side into the virtual mic from below.
                 out = self.boxes["outputs"]
-                start, end = src.right() - 44, dst.right() - 44 - way
+                start, end = src.right() - 44, dst.right() - 44
                 under = max(src.bottom(), out.bottom()) + 16  # its word clears the card
-                right = out.right() + 12
-                gap = (dst.bottom() + out.top()) / 2 + way / 2
-                # Its corners turn round the same centres as the share's beside it.
+                right = out.right() + 16
+                gap = (dst.bottom() + out.top()) / 2
                 path = rounded([(start, src.bottom()), (start, under), (right, under),
                                 (right, gap), (end, gap), (end, dst.bottom())],
-                               [12, 12, 12, 6 + way])
+                               [12, 12, 12, 8])
                 anchor, room = (out.center().x(), under), out.width() - 100
             elif seg.key == "preview":
                 out = self.boxes["outputs"]
@@ -895,6 +1008,8 @@ class Board(QWidget):
                 mid = path.pointAtPercent(.5)
                 anchor, room = (mid.x(), mid.y()), x2 - x1 - 8
             self.routes[id(seg)] = Route(path, sampled(path), anchor, room, anchor)
+            if full is not None:
+                self.routes[id(seg)].full, self.routes[id(seg)].full_points = full, sampled(full)
         self._words()
         if len(self._kept) >= 64:
             self._kept.clear()
@@ -996,6 +1111,19 @@ class Board(QWidget):
                  if (d := distance(route.points, x, y)) <= self.HIT]
         return min(found, key=lambda item: item[0])[1] if found else None
 
+    def _mark(self):
+        """The device row a pointed-at (or keyboard-chosen) connector lands on lights with it,
+        tinted in the line's colour (grey for an off line): which device a click changes."""
+        focus = self.cursor if key_focus(self) else None
+        marked = {}
+        for key in (focus, self.hover):
+            seg = self.segment(key) if key else None
+            if seg is not None and seg.dst.startswith("lane"):
+                marked[int(seg.dst[4:])] = seg.color if seg.on else None
+        card = self.cards.get("outputs")
+        if isinstance(card, OutputCard):
+            card.light_rows(marked)
+
     # --- keyboard and mouse -----------------------------------------------------------------
     def targets(self):
         """The switchable connectors in reading order (top to bottom, then left to right)."""
@@ -1069,7 +1197,8 @@ class Board(QWidget):
             if lane == self.default_output and seg.label != "음소거":
                 state = "Windows 기본 출력: 앱 소리가 여기로 갑니다"
         elif key == "apps":
-            state = self.spots["apps"].detail if seg.on else "재생 중인 앱 없음"
+            state = (self.spots["apps"].detail if seg.on else "음소거" if seg.label == "음소거"
+                     else "재생 중인 앱 없음")
         return f"{self.edge_action(key)}\n{name}, {state}"
 
     def _show_cursor(self):
@@ -1092,6 +1221,7 @@ class Board(QWidget):
             index = 0 if step > 0 else len(targets) - 1
         self.cursor = targets[index % len(targets)]
         self._show_cursor()
+        self._mark()
         self.update()
 
     def keyPressEvent(self, event):
@@ -1120,11 +1250,13 @@ class Board(QWidget):
             self._step(1)
         elif key_focus(self):
             self._show_cursor()
+        self._mark()
         self.update()
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
         QToolTip.hideText()
+        self._mark()
         self.update()
 
     def mousePressEvent(self, event):
@@ -1145,6 +1277,7 @@ class Board(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor if edge else Qt.CursorShape.ArrowCursor)
         if edge != self.hover:
             self.hover = edge
+            self._mark()
             self.update()
             if edge:
                 QToolTip.showText(event.globalPosition().toPoint(), self.edge_tip(edge), self)
@@ -1156,6 +1289,7 @@ class Board(QWidget):
         if self.hover:
             self.hover = None
             QToolTip.hideText()
+            self._mark()
             self.update()
 
     # --- painting -------------------------------------------------------------------------
@@ -1165,10 +1299,9 @@ class Board(QWidget):
         if not self.boxes:
             p.end()
             return
-        # The centre axis: a hairline down the middle column, the composition's spine.
-        centre = self.boxes["tune"].center().x()
-        p.setPen(QPen(QColor(LINE), 1))
-        p.drawLine(QPointF(centre, 20), QPointF(centre, self.boxes["windows"].bottom()))
+        # The centre axis is the layout's spine, not a line: drawn, its only visible piece was
+        # the empty gap between 튠 and 앱 소리 출력, a solid grey stub that read as a path.
+        # Only real connectors are drawn there (lit in colour, off as grey dashes).
         p.setFont(theme.font(11, "semibold"))
         p.setPen(QColor(QUIET))
         for keys, name in zip(COLUMNS, COLUMN_NAMES, strict=True):
@@ -1187,20 +1320,29 @@ class Board(QWidget):
                 continue
             name = ident(seg)
             hovered = seg.key is not None and seg.key in (self.hover, focus)
+            drawing, draining = self.started.get(name), self.stopped.get(name)
+            # A stub (the share while off) shows its whole way while pointed at or chosen,
+            # and while its colour drains along it.
+            whole = route.full is not None and (hovered or draining is not None)
+            path, points = (route.full, route.full_points) if whole else (route.path, route.points)
             if seg.key is not None and seg.key == focus:
                 ring = QColor(theme.FOCUS)
                 ring.setAlphaF(.45)
                 p.setPen(QPen(ring, 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawPath(route.path)
-            drawing, draining = self.started.get(name), self.stopped.get(name)
+                p.drawPath(path)
             if seg.on and drawing is None and draining is None:
-                self._lit(p, route.path, seg.color, hovered)
-                self._ends(p, route, seg, [(0.0, 1.0)])
+                self._lit(p, path, seg.color, hovered)
+                self._ends(p, points, seg, [(0.0, 1.0)])
                 continue
             if drawing is None and draining is None:
-                self._off(p, route.path, hovered)
-                self._ends(p, route, seg, [])
+                # Waiting on a missing device, it dims with its cards (hush), unless pointed at.
+                p.setOpacity(self.quiet.value if self.is_hushed(seg) and not hovered else 1.0)
+                self._off(p, path, hovered)
+                # A stub ends in the air (under its word): no dot where it reaches no card.
+                self._ends(p, points if path is not route.path or route.full is None
+                           else points[:1], seg, [])
+                p.setOpacity(1.0)
                 continue
             # Moving: the colour on screen, and the grey dashes only where there is no
             # colour (on the same polyline, so no dash shows beside the colour). The dashes
@@ -1215,17 +1357,21 @@ class Board(QWidget):
             fade = 1 - k if drawing is not None else k
             if fade > .02:
                 p.setOpacity(fade)
-                for a, b in gaps(spans):
-                    self._off(p, polyline(piece(route.points, a, b)), hovered)
+                if whole and not hovered:
+                    self._off(p, route.path, hovered)  # off, it comes back as its stub
+                else:
+                    for a, b in gaps(spans):
+                        self._off(p, polyline(piece(points, a, b)), hovered)
                 p.setOpacity(1.0)
             for a, b in spans:
-                self._lit(p, polyline(piece(route.points, a, b)), seg.color, hovered)
-            self._ends(p, route, seg, spans)
+                self._lit(p, polyline(piece(points, a, b)), seg.color, hovered)
+            self._ends(p, points, seg, spans)
         for seg in self.segments:
             route = self.routes.get(id(seg))
             if route is not None and route.plate is not None:
                 hovered = seg.key is not None and seg.key in (self.hover, focus)
-                self._label(p, route, seg, hovered)
+                self._label(p, route, seg, hovered,
+                            self.quiet.value if self.is_hushed(seg) and not hovered else 1.0)
         p.end()
 
     @staticmethod
@@ -1245,55 +1391,34 @@ class Board(QWidget):
         p.drawPath(path)
 
     @staticmethod
-    def _ends(p, route, seg, spans):
+    def _ends(p, points, seg, spans):
         """A small dot where a connector leaves and where it arrives, at the card's edge, in
         the connector's colour while the colour on screen touches that end (spans: the
         coloured parts, as fractions of its length): a connector drawing in lights its far
         dot as it arrives; a draining one greys its near dot first."""
         p.setPen(Qt.PenStyle.NoPen)
         lit = (any(a <= 1e-3 for a, _ in spans), any(b >= 1 - 1e-3 for _, b in spans))
-        for (x, y), on in zip((route.points[0], route.points[-1]), lit, strict=True):
+        for (x, y), on in zip((points[0], points[-1])[:len(points)], lit[:len(points)], strict=True):
             p.setBrush(QColor(seg.color if on else TRACK))
             p.drawEllipse(QPointF(x, y), 3.5, 3.5)
 
     @staticmethod
-    def _label(p, route, seg, hovered=False):
+    def _label(p, route, seg, hovered=False, level=1.0):
         """A connector's word on its plate (placed by _words), in its colour while it runs;
-        brighter while the pointer (or the keyboard) is on its line."""
+        brighter while the pointer (or the keyboard) is on its line. level dims the word, not
+        its plate, which still keeps the line off it."""
         plate = route.plate
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(BG))
         p.drawRoundedRect(plate, 9, 9)
         p.setFont(theme.font(11, "medium"))
         p.setPen(QColor(seg.color if seg.on else TEXT if hovered else QUIET))
+        p.setOpacity(level)
         p.drawText(plate, int(Qt.AlignmentFlag.AlignCenter), route.text)
+        p.setOpacity(1.0)
 
 
 # --- the cards' parts ----------------------------------------------------------------------
-
-class Code(QLabel):
-    """A sound's code: a rounded square with its letter (V, C, M), tinted with its role while
-    it runs, grey while it waits. The same code names the sound on every view."""
-
-    def __init__(self, letter, color, size=20, name=""):
-        super().__init__(letter)
-        self.color, self.on = color, None
-        self.setFixedSize(size, size)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setAccessibleName(name or letter)
-        self.paint(False)
-
-    def paint(self, on):
-        if on == self.on:
-            return
-        self.on = on
-        size = self.height()  # a two-letter code (MR) is wider, never taller
-        # The letter never drops below the 11 px Section step (an 18 px badge would give 10).
-        back = theme.rgba(self.color, .2) if on else theme.rgba(WHITE, .08)
-        ink = self.color if on else QUIET
-        self.setStyleSheet(f"background: {back}; color: {ink}; border-radius: {round(size * .3)}px;"
-                           f" font-size: {max(11, round(size * .55))}px; font-weight: 700;")
-
 
 class Mark(QWidget):
     """A card's line glyph where it has no code: 튠 (a wave), a speaker, headphones, the other
@@ -1308,7 +1433,9 @@ class Mark(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.rgba(WHITE, .08)))
+        fill = QColor(WHITE)  # QColor does not read a stylesheet rgba(): it gave opaque black
+        fill.setAlphaF(.08)
+        p.setBrush(fill)
         p.drawRoundedRect(QRectF(0, 0, 20, 20), 6, 6)
         p.translate(2, 2)
         pen = QPen(QColor(TEXT), 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
@@ -1367,7 +1494,11 @@ class Level(QWidget):
         line = QHBoxLayout()
         line.setSpacing(3)
         self.number = QLabel("—")
-        self.number.setFont(theme.font(22, "semibold", tabular=True))
+        self.figure_font = theme.font(22, "semibold", tabular=True)
+        self.words_font = theme.font(13, "medium")
+        self.number.setFont(self.figure_font)
+        # The figure's line height either way: words in its place never move the card.
+        self.number.setFixedHeight(QFontMetrics(self.figure_font).height())
         self.number.setAccessibleName(name)
         line.addWidget(self.number, 0, Qt.AlignmentFlag.AlignBaseline)
         self.unit = QLabel("dB")
@@ -1377,22 +1508,49 @@ class Level(QWidget):
         words.addLayout(line)
         row.addLayout(words, 1)
 
-    def set_reading(self, db, caption, color, lit):
+    def set_reading(self, db, caption, color, lit, unread=""):
         """db: the reading (None: nothing measured); color: the ring's line colour; lit: the
         sound is in service. A reading that is not in service (a device my voice will use,
-        measured while it waits) keeps its number, quiet, on a grey ring."""
+        measured while it waits) keeps its number, quiet, on a grey ring. unread: words for
+        the number's place when there is no reading (레벨 읽을 수 없음), quiet, not a dash."""
         self.ring.set_role(color if lit else theme.IDLE_RING if db is not None else None)
         self.ring.set_db(db)
-        text = number_text(db)
+        words = bool(unread) and db is None
+        text = unread if words else number_text(db)
         if self.number.text() != text:
             self.number.setText(text)
-        tone = "" if lit else "quiet"
+        font = self.words_font if words else self.figure_font
+        if self.number.font() != font:
+            self.number.setFont(font)
+        tone = "" if lit and not words else "quiet"
         if self.number.property("tone") != tone:
             polish(self.number, tone=tone)
-        unit = text not in ("—", "무음")
+        unit = not words and text not in ("—", "무음")
         if self.unit.isHidden() == unit:
             self.unit.setVisible(unit)
         self.caption.configure(text=caption)
+
+
+class SideStack(QStackedWidget):
+    """The control at a reading's right, one of a few: as wide as the one shown, so the
+    reading's caption has the room a wider control it is not showing would hold."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Side")
+        self.setStyleSheet("QStackedWidget#Side { background: transparent; }")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.currentChanged.connect(lambda _index: self.updateGeometry())
+
+    def sizeHint(self):
+        shown = self.currentWidget()
+        return (shown.sizeHint().expandedTo(shown.minimumSize()) if shown is not None
+                else super().sizeHint())
+
+    def minimumSizeHint(self):
+        shown = self.currentWidget()
+        return (shown.minimumSizeHint().expandedTo(shown.minimumSize()) if shown is not None
+                else super().minimumSizeHint())
 
 
 class PathCard(Card):
@@ -1439,10 +1597,7 @@ class PathCard(Card):
         self.reading.addWidget(self.level, 1)
         # The control at the reading's right: a slider, a note, or the one fixing action
         # while the card's device is missing (a stack, so swapping them moves nothing).
-        self.side = QStackedWidget()
-        self.side.setObjectName("Side")
-        self.side.setStyleSheet("QStackedWidget#Side { background: transparent; }")
-        self.side.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.side = SideStack()
         self.reading.addWidget(self.side, 0, Qt.AlignmentFlag.AlignVCenter)
         bottom = QWidget()
         bottom.setFixedHeight(46)
@@ -1497,42 +1652,11 @@ def list_head(mark, title, right=None) -> tuple[QWidget, QLabel]:
     return holder, label
 
 
-def app_glyph(size=22) -> QPixmap:
-    """An app whose program is not known: a neutral window tile, never a letter (a letter would
-    read as a sound code: V, C, M)."""
-    ratio = 2.0
-    pixmap = QPixmap(round(size * ratio), round(size * ratio))
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(theme.rgba(WHITE, .08)))
-    p.drawRoundedRect(QRectF(0, 0, size, size), 6, 6)
-    p.setPen(QPen(QColor(QUIET), 1.3))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawRoundedRect(QRectF(5, 6, size - 10, size - 12), 2, 2)
-    p.drawLine(QPointF(5, 9.5), QPointF(size - 5, 9.5))
-    p.end()
-    return pixmap
-
-
-def faded(pixmap, opacity=.45) -> QPixmap:
-    """An idle app's icon, greyed back into the card."""
-    out = QPixmap(pixmap.size())
-    out.setDevicePixelRatio(pixmap.devicePixelRatio())
-    out.fill(Qt.GlobalColor.transparent)
-    p = QPainter(out)
-    p.setOpacity(opacity)
-    p.drawPixmap(0, 0, pixmap)
-    p.end()
-    return out
-
-
 class AppRow(QWidget):
-    """One app in the 다른 앱 card: its own icon (22 px), its name, a 14 px ring and its state
-    in tabular figures. The engine reports no level per app, so the ring says only whether it
-    plays (blue) or waits (grey), and the words say 재생 중 or 대기, never a made-up dB."""
+    """One app in the 다른 앱 card: its own icon (22 px), its name, a 14 px mark and its state
+    in tabular figures. The engine reports no level per app, so the mark says only whether it
+    plays (a whole blue ring: a state, not a level) or waits (a grey dot), and the words say
+    재생 중 or 대기, never a made-up dB."""
 
     def __init__(self, first=False):
         super().__init__()
@@ -1546,17 +1670,14 @@ class AppRow(QWidget):
         line.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         self.name = Elided(size=13)
         line.addWidget(self.name, 1)
-        self.ring = Ring(14, None)
-        line.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.state = QLabel("")
-        self.state.setFont(theme.font(12, tabular=True))
-        self.state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.state.setFixedWidth(math.ceil(QFontMetricsF(self.state.font()).horizontalAdvance("재생 중")) + 4)
-        line.addWidget(self.state)
+        # 재생 중 as 앱별 믹서 shows it too: the ring and the words (kit.PlayState).
+        self.state = PlayState()
+        self.ring = self.state.ring
+        line.addWidget(self.state, 0, Qt.AlignmentFlag.AlignVCenter)
         self.icon_key = None
 
     def _parts(self, icon, ring):
-        for widget, shown in ((self.icon, icon), (self.ring, ring), (self.state, ring)):
+        for widget, shown in ((self.icon, icon), (self.state, ring)):
             if widget.isHidden() == shown:
                 widget.setVisible(shown)
 
@@ -1571,14 +1692,7 @@ class AppRow(QWidget):
         self._parts(True, True)
         state = "음소거" if app.muted else "재생 중" if app.playing else "대기"
         self.name.configure(text=app.name, tone="" if live else "quiet")
-        # 재생 중 in the 앱별 믹서 tag's words: apps blue lifted toward white (4.5:1 or more).
-        ink = theme.mix(CHROME, theme.WHITE, .35) if live else theme.QUIET
-        if self.state.styleSheet() != f"color: {ink};":
-            self.state.setStyleSheet(f"color: {ink};")
-        if self.state.text() != state:
-            self.state.setText(state)
-        self.ring.set_role(CHROME if live else None)
-        self.ring.set_db(None)
+        self.state.show_state(state, live)
         where = f"{app.output}에서 " if app.output else ""
         tip = app.name + (f" ({app.session})" if app.session and app.session != app.name else "")
         tip += f"\n{where}{state}" if app.playing or app.muted else f"\n{state}"
@@ -1607,9 +1721,8 @@ class AppRow(QWidget):
 class AppsCard(Card):
     """다른 앱: every app the volume engine reports besides Chrome (which has its own card), as
     rows: playing first, then the idle ones greyed. The card's height is fixed: four rows,
-    then one row 외 N개 with the rest in its tooltip."""
-
-    SHOWN = APP_SLOTS - 1
+    then one row 외 N개 with the rest in its tooltip (on a short window, short(): two rows,
+    then 외 N개)."""
 
     def __init__(self):
         super().__init__(margins=(18, 14, 18, 14), spacing=0)
@@ -1627,11 +1740,26 @@ class AppsCard(Card):
             self.body.addWidget(row)
             row.hide()
         self.body.addStretch(1)
-        self.shown_apps = ()
+        self.slots = APP_SLOTS
+        self.shown_apps = None  # nothing shown yet
+        self.icons = {}
+
+    @property
+    def shown(self):
+        """How many apps show before the row 외 N개."""
+        return self.slots - 1
+
+    def short(self, short):
+        """Three row slots on a short window, five otherwise: the window decides, not a state."""
+        slots = SHORT_APP_SLOTS if short else APP_SLOTS
+        if slots != self.slots:
+            self.slots = slots
+            if self.shown_apps is not None:
+                self.set_apps(self.shown_apps, self.icons)
 
     def set_apps(self, apps, icons=None):
         """apps: AppSound, in the order to show (playing first); icons: key -> QPixmap."""
-        icons = icons or {}
+        icons = self.icons = icons or {}
         apps = list(apps)
         playing = [a for a in apps if a.playing and not a.muted]
         count = f"재생 중 {len(playing)}" if apps else ""
@@ -1640,16 +1768,16 @@ class AppsCard(Card):
         if not apps:
             used = 1
             self.rows[0].show_words("재생 중인 앱 없음")
-        elif len(apps) <= self.SHOWN:
+        elif len(apps) <= self.slots:  # every app has a row: no 외 1개 in place of one
             used = len(apps)
             for row, app in zip(self.rows, apps, strict=False):
                 row.show_app(app, icons.get(app.key))
         else:
-            used = APP_SLOTS
-            for row, app in zip(self.rows, apps[:self.SHOWN], strict=False):
+            used = self.slots
+            for row, app in zip(self.rows, apps[:self.shown], strict=False):
                 row.show_app(app, icons.get(app.key))
-            rest = apps[self.SHOWN:]
-            self.rows[-1].show_words(f"외 {len(rest)}개", "\n".join(
+            rest = apps[self.shown:]
+            self.rows[used - 1].show_words(f"외 {len(rest)}개", "\n".join(
                 f"{a.name}, {'재생 중' if a.playing and not a.muted else '음소거' if a.muted else '대기'}"
                 for a in rest))
         for index, row in enumerate(self.rows):
@@ -1668,18 +1796,29 @@ class AppsCard(Card):
 class OutputRow(QWidget):
     """One device in 듣는 장치: a 14 px ring, the device's name, a switch for my voice on it
     (목소리), and under them what is heard there with its 음량 button. Every device row is
-    this same row, so neither output reads as the lesser one."""
+    this same row, so neither output reads as the lesser one.
+
+    A device Windows reports as speakers carries a risk (show_risk): my voice played there
+    can reach the mic again and howl. While its 목소리 switch is off and about to be pressed
+    (hovered, or the keyboard on it, or its connector pointed at), the row is tinted yellow
+    and its line under the name says the risk in yellow instead of what is heard there, so it
+    shows before the click, never as a standing warning. Nothing moves: the words take the
+    line's place."""
 
     def __init__(self, switch, volume, fix=None):
         super().__init__()
         self.setFixedHeight(OUT_ROW)
+        self.risk, self.risk_tip = "", ""
+        self.words, self.words_tip = "", ""  # the line's own words (what is heard there)
+        self.by_switch = self.by_line = False  # pointed at: its switch, its connector
+        self.on_warn = lambda: None  # the card repaints its tint
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(10)
-        self.ring = Ring(14, None)
+        self.ring = Ring(14, None, dot=True)  # off: a grey dot, never an empty radio
         keep = self.ring.sizePolicy()
         keep.setRetainSizeWhenHidden(True)  # an empty slot's words line up with the names
         self.ring.setSizePolicy(keep)
@@ -1691,6 +1830,10 @@ class OutputRow(QWidget):
         top.addSpacing(-4)
         self.switch = switch
         top.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        for widget in (self.verb, switch):  # hidden on a slot with no device, its room kept
+            keep = widget.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)
+            widget.setSizePolicy(keep)
         upper = QWidget()
         upper.setFixedHeight(24)
         upper.setLayout(top)
@@ -1714,13 +1857,15 @@ class OutputRow(QWidget):
         lower.setFixedHeight(28)
         lower.setLayout(under)
         box.addWidget(lower)
+        self.pointer = _Pointed(switch, self._point)
 
     def show_device(self, name, caption, color=None, db=None, on=False, empty=False, tip=""):
         """name: the device as people name it; caption: what is heard there and how; color:
         the ring's colour while lit; db: its reading on the shared scale (silence draws
         nothing); empty: a slot with no device (its words only)."""
         self.name.configure(text=name, tone="quiet" if empty else "", tip=tip)
-        self.caption.configure(text=caption, tip=tip)
+        self.words, self.words_tip = caption, tip
+        self._show_caption()
         self.ring.set_role(color if on and not empty else None)
         self.ring.set_db(db if on and db is not None and db > -100 else None)
         self.ring.setVisible(not empty)
@@ -1734,9 +1879,69 @@ class OutputRow(QWidget):
             self.side.setCurrentWidget(widget)
 
     def show_switch(self, shown):
+        """The 목소리 switch, hidden where there is no device for my voice (its room kept)."""
         for widget in (self.verb, self.switch):
             if widget.isHidden() == shown:
                 widget.setVisible(shown)
+        self._show_caption()
+
+    def show_risk(self, words="", tip=""):
+        """words: what turning 목소리 on here may cause, in a few words for the line under the
+        name; tip: the whole of it, with what it rests on (what Windows reports). "" when
+        Windows says nothing that makes it a risk."""
+        self.risk, self.risk_tip = words, tip
+        self._show_caption()
+
+    def warning(self) -> bool:
+        """The risk is showing: the switch is off, can be pressed and is about to be."""
+        switch = self.switch
+        return bool(self.risk and (self.by_switch or self.by_line) and not switch.isChecked()
+                     and switch.isEnabled() and not switch.isHidden())
+
+    def point_line(self, pointed):
+        """Its connector is pointed at (or chosen from the keyboard) on the board."""
+        if pointed != self.by_line:
+            self.by_line = pointed
+            self._show_caption()
+
+    def _point(self, pointed):
+        if pointed != self.by_switch:
+            self.by_switch = pointed
+            self._show_caption()
+
+    def _show_caption(self):
+        warn = self.warning()
+        if warn:
+            self.caption.configure(text=self.risk, tip=self.risk_tip, tone="amber")
+        else:
+            self.caption.configure(text=self.words, tip=self.words_tip, tone="quiet")
+        if warn != getattr(self, "warned", False):
+            self.warned = warn
+            self.on_warn()
+
+
+class _Pointed(QObject):
+    """Calls back with True while a widget is hovered or has the keyboard's focus, False once
+    it has neither (an OutputRow's switch: about to be pressed)."""
+
+    def __init__(self, widget, callback):
+        super().__init__(widget)
+        self.widget, self.callback = widget, callback
+        self.hovered = self.focused = False
+        widget.installEventFilter(self)
+
+    def eventFilter(self, _obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self.hovered = kind == QEvent.Type.Enter
+        elif kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            self.focused = kind == QEvent.Type.FocusIn
+        elif kind == QEvent.Type.EnabledChange and not self.widget.isEnabled():
+            self.hovered = self.focused = False
+        else:
+            return False
+        self.callback(self.hovered or self.focused)
+        return False
 
 
 class OutputCard(Card):
@@ -1744,40 +1949,124 @@ class OutputCard(Card):
     heard on, and the one more that plays: the Windows default, Chrome's device, a mirror),
     each the same OutputRow with a hairline between, then 장치 추가… (a popup of the other
     devices: the one picked becomes my voice's device) and 외 N개 for more devices sounding.
-    The rows are fixed slots: the card never grows or shifts."""
+    The rows are fixed slots: the card never grows or shifts. On a short window (short())
+    장치 추가… and 외 N개 move up into the header, so the card is as tall as the others; the
+    device rows keep their places."""
 
     def __init__(self, rows, picker):
         super().__init__(margins=(18, 14, 18, 14), spacing=0)
         self.setAccessibleName("듣는 장치")
         self.mark = Mark("headphones")
         head, self.title = list_head(self.mark, "듣는 장치")
+        self.head = head
         self.body.addWidget(head)
         self.body.addSpacing(8)
         self.rows = list(rows)
+        self.rules = []  # the hairline over each later row (its room is kept when hidden)
         for index, row in enumerate(self.rows):
             if index:
                 rule = QWidget()
                 rule.setFixedHeight(OUT_RULE)
                 line = QVBoxLayout(rule)
                 line.setContentsMargins(24, 4, 0, 4)
-                line.addWidget(separator())
+                self.rules.append(separator())
+                line.addWidget(self.rules[-1])
                 self.body.addWidget(rule)
             self.body.addWidget(row)
+            row.on_warn = self.update  # the yellow tint behind a row whose risk shows
         self.body.addSpacing(8)
         bottom = QHBoxLayout()
         bottom.setContentsMargins(0, 0, 0, 0)
         bottom.setSpacing(8)
         self.picker = picker
+        self.wide = picker.minimumWidth()  # the popup's width under the rows
         bottom.addWidget(picker, 0, Qt.AlignmentFlag.AlignVCenter)
         bottom.addStretch(1)
         self.more = QLabel("")
         polish(self.more, tone="quiet", kind="small")
         bottom.addWidget(self.more, 0, Qt.AlignmentFlag.AlignVCenter)
-        holder = QWidget()
+        holder = self.foot = QWidget()
         holder.setFixedHeight(28)
         holder.setLayout(bottom)
         self.body.addWidget(holder)
         self.body.addStretch(1)
+        self.is_short = False
+        self.lit_rows: dict = {}
+
+    def show_rule(self, index, shown):
+        """The hairline over row index (1 and on): drawn only over a row that says something,
+        so an empty slot under the only row leaves no line hanging. Its room stays."""
+        rule = self.rules[index - 1]
+        if rule.isHidden() == shown:
+            rule.setVisible(shown)
+
+    def short(self, short):
+        """장치 추가… and 외 N개 at the header's right (short) or on their own line under the
+        rows. The header grows to the popup's 28 px over a 1 px smaller margin and space, so
+        the title and the rows stay where they were."""
+        if short == self.is_short:
+            return
+        self.is_short = short
+        head, bottom = self.head.layout(), self.foot.layout()
+        for widget in (self.picker, self.more):
+            (bottom if short else head).removeWidget(widget)
+        align = Qt.AlignmentFlag.AlignVCenter
+        if short:
+            head.addWidget(self.more, 0, align)
+            head.addWidget(self.picker, 0, align)
+            # No wider than its words need beside the title: the style keeps 64 px of the
+            # popup for its padding and chevron, and the words want 4 more.
+            words = self.picker.fontMetrics().horizontalAdvance(getattr(self.picker, "face", ""))
+            self.picker.setFixedWidth(min(self.wide, math.ceil(words) + 70))
+        else:
+            bottom.insertWidget(0, self.picker, 0, align)
+            bottom.addWidget(self.more, 0, align)
+            self.picker.setFixedWidth(self.wide)
+        self.picker.show()
+        self.more.show()
+        self.head.setFixedHeight(28 if short else 26)
+        margins = self.body.contentsMargins()
+        margins.setTop(13 if short else 14)
+        self.body.setContentsMargins(margins)
+        self.body.itemAt(1).spacerItem().changeSize(0, 7 if short else 8)
+        self.body.invalidate()
+        self.foot.setVisible(not short)
+
+    def light_rows(self, rows):
+        """rows: row index -> the colour of the connector pointed at that lands there (None:
+        an off one). The row is tinted behind its parts; nothing moves."""
+        if rows != self.lit_rows:
+            self.lit_rows = dict(rows)
+            self.update()
+        for index, row in enumerate(self.rows):
+            row.point_line(index in rows)
+
+    def flash_rect(self, region):
+        """A device row's mark (region: its index) where its hover tint goes; the card's own
+        otherwise."""
+        if region is None:
+            return super().flash_rect(region)
+        if region >= len(self.rows) or not self.rows[region].isVisible():
+            return None, 0
+        return QRectF(self.rows[region].geometry()).adjusted(-8, -3, 8, 3), 8
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        lit = dict(self.lit_rows)
+        # A row whose risk shows is tinted yellow, whatever points at it.
+        lit.update({i: AMBER for i, row in enumerate(self.rows) if row.warning()})
+        if not lit:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        for index, color in lit.items():
+            if index < len(self.rows) and self.rows[index].isVisible():
+                tint = QColor(color or WHITE)
+                tint.setAlphaF((.09 if color == AMBER else .14) if color else .06)
+                p.setBrush(tint)
+                p.drawRoundedRect(QRectF(self.rows[index].geometry()).adjusted(-8, -3, 8, 3), 8, 8)
+        p.end()
 
     def show_more(self, names):
         """More devices sounding than the rows show: 외 N개, the rest in the tooltip."""
@@ -1792,13 +2081,32 @@ class OutputCard(Card):
 
 class Summary(QFrame):
     """The band under the board: three parts, each what one listener gets. Its height is
-    fixed; long words are cut, with the whole sentence as the tooltip."""
+    fixed; long words are cut, with the whole sentence as the tooltip.
+
+    Each part is labelled by who listens (Discord, JBL Tour Pro 3, 녹화): the same label in
+    the tall band and the one-line band and whatever the state, so the band is read by
+    listener. The label's whole sentence (Discord가 듣는 소리, naming every device) is its
+    tooltip and the part's accessible name. In the one-line band (short()) the label sits in
+    a fixed slot (LABEL_SLOT) before the codes and the sentence, cut with … when a device's
+    name is longer, so the sentences start in one place whatever the names are; the detail
+    joins the part's tooltip, and a detail that names a setting to check turns the label
+    yellow, so the band leaves the board its room and still says what to check."""
+
+    HEIGHT, SHORT_HEIGHT = 112, 36
+    # The one-line band's label slot: MiniFuse 1 Start or JBL Tour Pro 3 whole at 11 px
+    # semibold; a longer name is cut.
+    LABEL_SLOT = 100
 
     def __init__(self):
         super().__init__()
         self.setObjectName("Group")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedHeight(112)
+        self.setFixedHeight(self.HEIGHT)
+        self.is_short = False
+        self.flashes: dict = {}
+        self.titles = ["", "", ""]  # each part's label as a sentence
+        self.listeners = list(NO_LISTENER)  # each part's label: who listens
+        self.layouts = []  # per part: (the part, its column, its line)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
@@ -1814,6 +2122,7 @@ class Summary(QFrame):
             box.setContentsMargins(20, 14, 20, 12)
             box.setSpacing(6)
             head = Elided(tone="quiet", size=11, weight="semibold")
+            head.configure(text=self.listeners[index])
             box.addWidget(head)
             line = QHBoxLayout()
             line.setSpacing(6)
@@ -1833,10 +2142,60 @@ class Summary(QFrame):
             box.addWidget(detail, 1)
             row.addWidget(part, 1)
             self.parts.append((head, codes, main, detail))
+            self.layouts.append((part, box, line))
+        self.hushes = [Hush(part) for part, _box, _line in self.layouts]
 
-    def show_part(self, index, title, main, detail, voice=False, chrome=False, tone="quiet"):
+    def short(self, short):
+        """One line per part (short) or the label over the sentence and its detail. The
+        label's words are the same either way."""
+        if short == self.is_short:
+            return
+        self.is_short = short
+        self.setFixedHeight(self.SHORT_HEIGHT if short else self.HEIGHT)
+        for index, ((head, _codes, _main, detail), (_part, box, line)) in enumerate(
+                zip(self.parts, self.layouts, strict=True)):
+            if short:
+                box.removeWidget(head)
+                line.insertWidget(0, head)
+                head.setFixedWidth(self.LABEL_SLOT)
+                # A fixed slot, which the layout honours only under a fixed policy.
+                head.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+                line.insertSpacing(1, 4)  # the label's own air before the codes (6 + 4)
+                box.setContentsMargins(20, 0, 20, 0)
+            else:
+                line.removeItem(line.itemAt(1))
+                line.removeWidget(head)
+                head.setMinimumWidth(0)
+                head.setMaximumWidth(16777215)
+                head.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                box.insertWidget(0, head)
+                box.setContentsMargins(20, 14, 20, 12)
+            detail.setVisible(not short)
+            self._fit(index)
+
+    def _fit(self, index):
+        """The label's sentence is its tooltip; in one line the detail joins it on the part,
+        and yellow moves to the label."""
+        head, _codes, _main, detail = self.parts[index]
+        part = self.layouts[index][0]
+        part.setAccessibleName(self.titles[index] or self.listeners[index])
+        head.configure(tip=self.titles[index])
+        tone = detail.property("tone") or "quiet"
+        if self.is_short:
+            part.setToolTip("\n".join(w for w in (self.titles[index], detail.text()) if w))
+            head.configure(tone="amber" if tone == "amber" else "quiet")
+        else:
+            part.setToolTip("")
+            head.configure(tone="quiet")
+
+    def show_part(self, index, title, main, detail, voice=False, chrome=False, tone="quiet",
+                  listener=""):
+        """title: the part as a sentence (Discord가 듣는 소리); listener: who listens, the
+        label in both heights (NO_LISTENER's word for the part when "")."""
         head, codes, text, words = self.parts[index]
-        head.configure(text=title)
+        self.titles[index] = title
+        self.listeners[index] = listener or NO_LISTENER[index]
+        head.configure(text=self.listeners[index])
         codes["V"].setVisible(voice)
         codes["C"].setVisible(chrome)
         text.configure(text=main)
@@ -1845,10 +2204,42 @@ class Summary(QFrame):
         # Quiet, or yellow when the detail names a setting to check (needs-attention).
         if words.property("tone") != tone:
             polish(words, tone=tone, kind="small")
+        self._fit(index)
+
+    def hush(self, indices):
+        """Dim the parts named into the ground with the board's cards (Board.hush): what a
+        missing device keeps from being sent or heard."""
+        for index, hush in enumerate(self.hushes):
+            hush.hold(index in indices)
 
     def words(self):
-        return [w for head, _, main, detail in self.parts
-                for w in (head.full(), main.full(), detail.text())]
+        return [w for title, (_, _, main, detail) in zip(self.titles, self.parts, strict=True)
+                for w in (title, main.full(), detail.text())]
+
+    def set_flash(self, region, color, strength):
+        """A part's mark (kit.Marks): what a recording holds changed with a scene."""
+        if strength <= 0:
+            if self.flashes.pop(region, None) is not None:
+                self.update()
+            return
+        if self.flashes.get(region) != (color, strength):
+            self.flashes[region] = (color, strength)
+            self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.flashes:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Inside the band's rounded edge: a part at either end keeps the band's corners.
+        edge = QPainterPath()
+        edge.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 9, 9)
+        p.setClipPath(edge)
+        for index, (color, strength) in self.flashes.items():
+            part = self.layouts[index][0]
+            paint_flash(p, QRectF(part.geometry()), 0, color, strength)
+        p.end()
 
 
 class ColourKey(QWidget):

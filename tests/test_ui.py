@@ -17,7 +17,7 @@ from test_recorder import FakeAudio
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # before Qt loads: no windows on screen
 try:
     from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel
+    from PySide6.QtWidgets import QApplication, QLabel
 except ImportError:  # pragma: no cover - the Windows venv has PySide6
     QApplication = None
 
@@ -163,46 +163,6 @@ class GuiTests(unittest.TestCase):
         library.query.set("")
         self.assertTrue(library.filtered())
 
-    def test_library_cards_leave_player_visible_and_filter_by_date(self):
-        from audio_tower.core.takes import Recording
-
-        library = self.app.view.library
-        library.records = [Recording(Path(f'track-{i}.wav'), f'2026-11-{16-i:02}', 60, 1024)
-                           for i in range(7)]
-        library.render()
-        self.root.deiconify()
-        self.root.update()
-        button_bottom = library.play_button.winfo_rooty() + library.play_button.winfo_height()
-        self.assertLessEqual(button_bottom, self.root.winfo_rooty() + self.root.winfo_height())
-        library.turn(1)
-        self.assertEqual(library.page, 1)
-        library.date.set('2026-11-16')
-        self.assertEqual(len(library.filtered()), 1)
-        self.assertEqual(library.page, 0)
-        self.root.update()
-        card = library.cards.winfo_children()[0]
-        with patch('legacy.library.play_file') as play:
-            with patch.object(Path, 'is_file', return_value=True):
-                card.event_generate('<Button-1>')
-                card.event_generate('<ButtonRelease-1>')
-                card.event_generate('<Button-1>')
-                self.root.update()
-            play.assert_called_once_with(Path('track-0.wav'))
-
-    def test_volume_slider_sets_live_playback_volume(self):
-        from audio_tower.platforms.windows.desktop import set_playback_volume
-
-        library = self.app.view.library
-        self.root.deiconify()
-        self.root.update()
-        with patch("legacy.library.set_playback_volume") as volume:
-            library.volume_scale.set(35)
-            self.root.update()
-            volume.assert_called_with(0.35)
-        self.assertEqual(library.volume_text.cget("text"), "35%")
-        set_playback_volume(0.35)  # The real Windows call must succeed.
-        set_playback_volume(1.0)
-
     def test_delete_confirmation_cancel_success_and_failure(self):
         self.app.start()
         self.wait_for(lambda: self.app.state == 'recording')
@@ -244,19 +204,6 @@ class GuiTests(unittest.TestCase):
         self.assertIsNone(self.app.recorder.thread)
         self.assertTrue(self.errors)
         self.assertIn("데스크톱", self.errors[0][1])
-
-    def test_resizing_window_expands_controls_in_both_directions(self):
-        self.root.deiconify()
-        self.root.update()
-        before = (
-            self.app.view.start_button.winfo_width(),
-            self.app.view.start_button.winfo_height(),
-        )
-        self.root.geometry(f"{self.root.winfo_width() + 240}x{self.root.winfo_height() + 180}")
-        self.root.update()
-        self.assertGreater(self.app.view.start_button.winfo_width(), before[0])
-        self.assertEqual(self.app.view.start_button.winfo_height(), before[1])
-        self.assertTrue(all(self.root.resizable()))
 
     def test_start_stop_buttons_and_playback_enable_after_save(self):
         self.assertTrue(self.app.view.stop_button.instate(["disabled"]))
@@ -413,8 +360,7 @@ class GuiTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "Windows Tk required")
 class LegacyModeTests(unittest.TestCase):
-    """English mode exercises the controller on Tk (tests/legacy). Runs before ModeTests, whose
-    QApplication would send ui.dialogs to Qt."""
+    """English mode exercises the controller on Tk (tests/legacy)."""
 
     def setUp(self):
         import tkinter as tk
@@ -502,16 +448,8 @@ class ModeTests(unittest.TestCase):
     def setUpClass(cls):
         from audio_tower.qtui import theme
 
-        cls.owned = QApplication.instance() is None
-        cls.qt = QApplication.instance() or QApplication([])
+        cls.qt = QApplication.instance() or QApplication([])  # the run's one app, left alive
         theme.apply(cls.qt)
-
-    @classmethod
-    def tearDownClass(cls):
-        # A live QApplication sends ui.dialogs to Qt; Tk tests that run later must not see it.
-        if cls.owned:
-            cls.qt.processEvents()
-            cls.qt.shutdown()
 
     def setUp(self):
         from audio_tower.qtui import kit
@@ -742,7 +680,7 @@ class ModeTests(unittest.TestCase):
         # A fresh install has the 믹스 switch on: the take gets VER3's mix after the tune.
         self.assertTrue(song.view.mix.get())
         self.assertTrue(song.view.mix_box.isChecked())
-        self.assertEqual(song.view.status.get(), "VER1 스냅과 믹스 적용 완료")
+        self.assertEqual(song.view.status.get(), "스냅 VER1과 믹스 적용 완료")
         song.toggle_listen()
         self.assertFalse(song.autotune_on)
         self.assertEqual(song.view.listen_buttons[1].cget("text"), "OFF")
@@ -822,13 +760,17 @@ class ModeTests(unittest.TestCase):
         self.pump()
         self.assertFalse(view.engine_note.isVisible())
         # No output device yet: the line under the route pills says the cause and the fix,
-        # once for the studio. The tune note does not repeat it, and the pitch board says
-        # what will show there and points back to that line. The bold route status stays
-        # empty, and the status line does not ask for a press on pills that are off.
+        # once for the studio. The tune note says only what it means for tune (quiet, not a
+        # second amber line), and the pitch board says what will show there and points back
+        # to that line. 보낼 곳 says why no segment is chosen, and the status line does not
+        # ask for a press on pills that are off.
+        from audio_tower.qtui.song import TUNE_NEEDS_OUTPUT
         self.assertEqual(view.tune_why, NO_TUNE_OUTPUT)
         self.assertEqual(view.route_hint.get(), NO_OUTPUT)
-        self.assertFalse(view.tune_note.isVisible())
-        self.assertEqual(view.route_status.get(), "")
+        self.assertTrue(view.tune_note.isVisible())
+        self.assertEqual(view.tune_note.text(), TUNE_NEEDS_OUTPUT)
+        self.assertEqual(view.tune_note.property("tone"), "quiet")
+        self.assertEqual(view.route_status.get(), "출력 장치 없음")
         self.assertEqual(view.status_label.text(), "")
         blocked = view.pitch_canvas.labels()
         self.assertIn(PITCH_NO_OUTPUT, blocked)
@@ -892,7 +834,7 @@ class ModeTests(unittest.TestCase):
         from PySide6.QtTest import QTest
 
         from audio_tower.qtui.kit import DISABLED_TRACK, VOICE_TRACK, Ring
-        from audio_tower.qtui.song import RECORD_WORDS, STOP_WORDS
+        from audio_tower.qtui.song import READY_WORD, RECORD_WORDS, STOP_WORDS
 
         song = self.song_app()
         self.show()
@@ -903,6 +845,19 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(ring.role, "voice")
         self.assertEqual(ring.track, VOICE_TRACK)
         self.assertIn(RECORD_WORDS, view.canvas.labels())
+        # Ready, the centre reads the fill: 준비 while nothing is heard, then the level in dB;
+        # the clock only while recording.
+        self.assertIn(READY_WORD, view.canvas.labels())
+        self.assertNotIn(view.timer.get(), view.canvas.labels())
+        live, level = view.pitch_live, view.level
+        view.pitch_live, view.level = True, 0.1
+        self.assertIn("-20", view.canvas.labels())
+        self.assertIn("dB", view.canvas.labels())
+        view.stop_button.configure(state="normal")
+        self.assertIn(view.timer.get(), view.canvas.labels())
+        self.assertNotIn("dB", view.canvas.labels())
+        view.stop_button.configure(state="disabled")
+        view.pitch_live, view.level = live, level
         self.assertIn("Ctrl+R", view.canvas.accessibleDescription())
         self.assertEqual(view.canvas.focusPolicy(), Qt.FocusPolicy.TabFocus)
         command, view.start_button.command = view.start_button.command, Mock()
@@ -922,6 +877,51 @@ class ModeTests(unittest.TestCase):
         song.devices = devices
         song.update_buttons()
         song.shutdown()
+
+    def test_wide_studio_centres_its_columns_and_widens_the_settings(self):
+        """Past CONTENT_WIDTH the three columns stop growing and sit centred; the settings
+        column grows with the page to its widest, where the route note's longest line fits
+        on one line, and is narrower on a small window."""
+        from audio_tower.qtui.song import CONTENT_WIDTH, SETTINGS_WIDTH
+        from audio_tower.ui.routing import NO_OUTPUT
+
+        song = self.song_app()
+        self.root.setMinimumSize(1, 1)
+        view = song.view
+        scroll = view.settings_scroll
+        s = view.scale
+        widths = {}
+        for width in (2400, 1600, 1180):
+            self.root.resize(round(width * s), round(940 * s))
+            self.show()
+            row = scroll.parentWidget()
+            self.assertLessEqual(row.width(), round((CONTENT_WIDTH + 48) * s) + 1, width)
+            left = row.mapTo(view.body, row.rect().topLeft()).x()
+            self.assertLessEqual(abs(left - (view.body.width() - left - row.width())), 1, width)
+            widths[width] = scroll.width()
+        self.assertEqual(widths[2400], round(SETTINGS_WIDTH[1] * s))
+        self.assertEqual(widths[1600], round(SETTINGS_WIDTH[1] * s))
+        self.assertLess(widths[1180], widths[1600])
+        self.assertGreaterEqual(widths[1180], round(SETTINGS_WIDTH[0] * s))
+        note = view.route_hint_label
+        self.root.resize(round(2400 * s), round(940 * s))
+        self.show()
+        room = note.width() - note.contentsMargins().left() - note.contentsMargins().right()
+        self.assertLessEqual(note.fontMetrics().horizontalAdvance(NO_OUTPUT), room)
+        song.shutdown()
+
+    def test_record_clock_keeps_the_ring_figure_size(self):
+        """The clock is the Ring Figure, 44, for as long as a take runs: minutes count on past
+        an hour (65:32, as the takes list reads), and even three-digit minutes clear the ring,
+        so nothing steps it down mid-take."""
+        from audio_tower.qtui import theme
+        from audio_tower.qtui.kit import RING_STROKES
+        from audio_tower.qtui.song import FIGURE, FIGURE_Y, RING, _figure_fits
+
+        inner = RING / 2 - RING_STROKES[RING]
+        font = theme.font(FIGURE, "semibold", tabular=True)
+        for clock in ("00:00", "59:59", "65:32", "100:00", "999:59"):
+            self.assertTrue(_figure_fits(font, clock, FIGURE_Y, inner), clock)
 
     def test_alert_sheet_answers_from_the_keyboard(self):
         """An alert is a frameless Mac sheet: Enter presses the default button, Esc closes it
@@ -944,9 +944,10 @@ class ModeTests(unittest.TestCase):
         self.assertIs(ask(Qt.Key.Key_Return), True)
         self.assertIsNone(ask(Qt.Key.Key_Escape))
 
-    def test_empty_pitch_board_points_to_the_studio_refresh(self):
-        """Empty for want of an output, the pitch board says the way out in words and points
-        to the studio's one 새로고침 (over 입력과 출력) and F5: no second refresh button."""
+    def test_empty_pitch_board_says_what_it_will_draw(self):
+        """Empty for want of an output, the pitch board says what it will draw; the way out
+        (F5 or the studio's one 새로고침, over 입력과 출력) is the route note's, said once,
+        and the board adds no second refresh button."""
         from PySide6.QtWidgets import QPushButton
 
         from audio_tower.qtui.song import PITCH_NO_OUTPUT
@@ -957,7 +958,9 @@ class ModeTests(unittest.TestCase):
         view = song.view
         self.assertEqual(view.tune_why, NO_TUNE_OUTPUT)
         self.assertIn(PITCH_NO_OUTPUT, view.pitch_canvas.labels())
-        self.assertIn("F5 또는 왼쪽 위 새로고침", PITCH_NO_OUTPUT)
+        self.assertIn("그려집니다", PITCH_NO_OUTPUT)
+        self.assertFalse(any(w in PITCH_NO_OUTPUT for w in ("왼쪽", "여기", "F5")))
+        self.assertIn("F5 또는 새로고침", view.route_hint.get())
         self.assertEqual(view.pitch_canvas.findChildren(QPushButton), [])
         refreshes = [b for b in view.body.findChildren(QPushButton)
                      if b.text() == "새로고침" and b.isVisible()]
@@ -1005,6 +1008,28 @@ class ModeTests(unittest.TestCase):
 
         self.assertLess(left(view.canvas), left(view.pitch_canvas))
         self.assertLess(left(view.pitch_canvas), left(view.library.frame))
+        # One top line for the 음정 and 튠 headers. 음정 and 테이크 end on one bottom line, the
+        # page's bottom margin, under the settings column: a taller window gives its height
+        # to them (the pitch tracks and the takes), not to an empty band under the page.
+        def y(widget, bottom=False):
+            return widget.mapTo(self.root, QPoint(0, widget.height() if bottom else 0)).y()
+
+        heights = {}
+        for size in ((1840, 940), (1280, 760)):
+            self.root.resize(*size)
+            self.pump()
+            self.pump()
+            # One header pattern: every block's title is a header over its card, on one line
+            # across the columns (음정 with 튠, 테이크 with 입력과 출력).
+            self.assertEqual(y(view.pitch_head), y(view.tune_head), size)
+            self.assertEqual(y(view.pitch_card), y(view.tune_group), size)
+            self.assertEqual(y(view.takes_head), y(view.route_head), size)
+            last = y(view.pitch_card, True)
+            self.assertEqual(y(view.library.frame, True), last, size)
+            self.assertEqual(y(view.body, True) - last, round(24 * view.scale), size)
+            self.assertGreaterEqual(last, y(view.tune_group, True), size)
+            heights[size] = view.pitch_card.height()
+        self.assertEqual(heights[(1840, 940)] - heights[(1280, 760)], 180)
         self.assertGreater(len(view.pitch_history), 3)
         song.toggle_monitor()  # stop listening
         self.pump()
@@ -1159,20 +1184,6 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(str(song.view.cable_button["state"]), "disabled")
         self.assertIn("VB-CABLE", song.view.route_hint.get())
 
-    def test_ver3_is_mode3(self):
-        from test_monitor import FakeNative
-
-        from audio_tower import tune
-
-        song = self.song_app()
-        native = FakeNative()
-        self.give_headphones(song, native)
-        song.autotune_ready = True
-        song.toggle_listen(tune.VER3)
-        self.assertEqual(song.monitor.version, 3)
-        self.assertIn(("tune", 2, song.autotune_key, 3), native.calls)
-        song.shutdown()
-
     def test_clipping_warning_while_listening(self):
         from test_monitor import FakeNative
 
@@ -1201,16 +1212,6 @@ class ModeTests(unittest.TestCase):
         self.assertFalse(song.monitor_on)
         self.assertEqual(song.view.listen_buttons[1].cget("text"), "OFF")
         self.assertTrue(self.errors)
-        song.shutdown()
-
-    def test_ctrl_m_no_longer_toggles_listening(self):
-        from test_monitor import FakeNative
-
-        song = self.song_app()
-        self.give_headphones(song, FakeNative())
-        self.show()
-        self.key("m")
-        self.assertFalse(song.monitor_on)
         song.shutdown()
 
     def test_listen_button_is_off_without_headphone_output(self):
@@ -1245,12 +1246,37 @@ class ModeTests(unittest.TestCase):
     def test_versions_are_mutually_exclusive(self):
         song, native = self.listening_song()
         buttons = song.view.listen_buttons
-        self.assertEqual([b.text() for b in buttons.values()],
-                         ["VER1 스냅", "VER3 에코", "원음", "VER5 그립",
-                          "VER7 글라이드", "VER9 클린"])
+        self.assertEqual([b.text() for b in song.view.preset_buttons.values()],
+                         ["스냅 VER1", "자연 VER2", "에코 VER3", "그립 VER5",
+                          "글라이드 VER7", "무대 VER8", "플로우 VER9"])
+        # Under each name, what it sounds like in plain words; the VER code, the whole
+        # description and the shortcut are the tooltip, and a screen reader hears all three.
+        self.assertEqual([b.sound for b in song.view.preset_buttons.values()],
+                         ["빠르게 딱", "티 안 나게", "끝음 메아리", "음절마다 꺾임",
+                          "흐르다 붙음", "로봇, 긴 잔향", "랩은 그대로"])
+        snap = song.view.preset_buttons[1]
+        self.assertEqual(snap.toolTip().splitlines()[0], "스냅 VER1")
+        self.assertIn("켜고 끄기: Alt+1", snap.toolTip())
+        self.assertEqual(snap.accessibleName(), "스냅, 빠르게 딱, VER1")
+        # A preset's key is its place in the 4 + 3 grid, read left to right, top row first.
+        grid = song.view.listen_row.layout()
+        places = sorted((grid.getItemPosition(grid.indexOf(b))[:2], b.key_text)
+                        for b in song.view.preset_buttons.values())
+        self.assertEqual([key for _place, key in places], [f"Alt+{n}" for n in range(1, 8)])
+        self.assertEqual(song.view.preset_buttons[9].toolTip().splitlines()[-1], "켜고 끄기: Alt+7")
+        # The words fit the narrowest button (72 px) inside its 6 px sides, at 11 px.
+        from PySide6.QtGui import QFontMetricsF
+
+        from audio_tower.qtui import theme
+        small = QFontMetricsF(theme.font(11, "medium"))
+        for button in song.view.preset_buttons.values():
+            self.assertLessEqual(small.horizontalAdvance(button.sound), 72 - 12, button.sound)
+        self.assertIs(buttons[4], song.view.dry_switch)  # 원음: its own switch, not a preset
+        self.assertNotIn(4, song.view.preset_buttons)
+        self.assertEqual(song.view.dry_switch.accessibleName(), "튠 없이 부르기 (원음)")
         self.assertTrue(all(b.toolTip() for b in buttons.values()))
         self.assertTrue(all(b.cget("text") == "OFF" for b in buttons.values()))
-        for version, engine, strength in [(1, 1, 2), (3, 3, 2), (4, 3, 0)]:
+        for version, engine, strength in [(1, 1, 2), (2, 2, 1), (3, 3, 2), (4, 3, 0)]:
             song.toggle_listen(version)
             self.assertEqual([n for n, b in buttons.items() if b.cget("text") == "ON"], [version])
             self.assertEqual((song.monitor.version, song.monitor.autotune), (engine, strength))
@@ -1265,6 +1291,12 @@ class ModeTests(unittest.TestCase):
         for letter in "hyl":
             self.key(letter)
             self.assertEqual(native.calls, before)
+        self.key("n")  # VER2 자연
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 2))
+        self.assertEqual(song.view.listen_buttons[2].cget("text"), "ON")
+        self.key("n")
+        self.assertTrue(song.monitor_on)
+        self.assertFalse(song.monitor.autotune)
         self.key("j")
         self.assertEqual(native.calls[-1], ("tune", 1, None, 7, "mix"))
         self.assertEqual(song.view.listen_buttons[7].cget("text"), "ON")
@@ -1281,7 +1313,7 @@ class ModeTests(unittest.TestCase):
         self.give_headphones(song, native)
         self.show()
         self.key("9")
-        self.assertEqual(native.calls[-1], ("tune", 1, (3, False), 9))
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 9))  # 자동: the DLL finds the key
         self.assertFalse(song.view.mix_box.isEnabled())
         self.assertFalse(song.view.mix_box.isChecked())
         with patch("audio_tower.tune.apply_to_take") as apply:
@@ -1294,7 +1326,7 @@ class ModeTests(unittest.TestCase):
             self.assertFalse(song.monitor.autotune or song.monitor.mix)
             song.stop()
             self.wait_for(lambda: apply.called and song.state == "idle")
-        apply.assert_called_once_with(song.last_file, level=1, key=(3, False), version=9,
+        apply.assert_called_once_with(song.last_file, level=1, key=None, version=9,
                                       out_of_key=False, mix=False)
         song.toggle_listen(1)
         self.assertTrue(song.view.mix_box.isEnabled())
@@ -1311,7 +1343,7 @@ class ModeTests(unittest.TestCase):
         self.show()
         self.key("k")
         self.assertEqual(song.autotune_version, 5)
-        self.assertEqual(native.calls[-1], ("tune", 1, (9, False), 5, "mix"))
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 5, "mix"))  # 자동: found by the DLL
         self.assertEqual(song.view.listen_buttons[5].cget("text"), "ON")
         with patch("audio_tower.tune.apply_to_take") as apply:
             song.start()
@@ -1323,7 +1355,7 @@ class ModeTests(unittest.TestCase):
             self.assertFalse(song.monitor.autotune or song.monitor.mix)
             song.stop()
             self.wait_for(lambda: apply.called and song.state == "idle")
-        apply.assert_called_once_with(song.last_file, level=1, key=(9, False), version=5,
+        apply.assert_called_once_with(song.last_file, level=1, key=None, version=5,
                                       out_of_key=False, mix=True)
         song.key_changed(None)
         song.toggle_listen(7)
@@ -1368,7 +1400,7 @@ class ModeTests(unittest.TestCase):
         args = apply.call_args
         self.assertEqual(args.args[0], song.last_file)
         self.assertEqual((args.kwargs["version"], args.kwargs["level"]), (3, 2))
-        self.assertEqual(song.view.status.get(), "VER3 에코 적용 완료")
+        self.assertEqual(song.view.status.get(), "에코 VER3 적용 완료")
         song.shutdown()
 
     def test_stage_and_status_name_the_version(self):
@@ -1378,23 +1410,25 @@ class ModeTests(unittest.TestCase):
         self.give_headphones(song, FakeNative())
         self.show()
         song.toggle_listen(7)
-        self.assertTrue(song.view.monitor_status.get().startswith("VER7 글라이드 듣는 중, "),
+        self.assertTrue(song.view.monitor_status.get().startswith("글라이드 VER7 듣는 중, "),
                         song.view.monitor_status.get())
         # Classic: 16 ms buffers + (144 + half of 196 Hz's 244.9-frame period) / 48 kHz.
         self.assertIn("지연 약 22 ms", song.view.monitor_status.get())
 
         def stage_texts():
-            return song.view.canvas.labels()
+            # The preset's name and its quiet VER code are drawn as two words, name first.
+            labels = song.view.canvas.labels()
+            return labels + [f"{a} {b}" for a, b in zip(labels, labels[1:], strict=False)]
 
-        self.wait_for(lambda: "VER7 글라이드" in stage_texts())  # under the record ring's clock
+        self.wait_for(lambda: "글라이드 VER7" in stage_texts())  # under the record ring's clock
         self.assertTrue(song.view.listen_buttons[7].isChecked())
         song.toggle_listen(3)
-        self.assertTrue(song.view.monitor_status.get().startswith("VER3 에코 듣는 중, "))
-        self.wait_for(lambda: "VER3 에코" in stage_texts() and song.view.autotune_on)
+        self.assertTrue(song.view.monitor_status.get().startswith("에코 VER3 듣는 중, "))
+        self.wait_for(lambda: "에코 VER3" in stage_texts() and song.view.autotune_on)
         song.toggle_listen(1)
-        self.assertTrue(song.view.monitor_status.get().startswith("VER1 스냅 듣는 중, "))
+        self.assertTrue(song.view.monitor_status.get().startswith("스냅 VER1 듣는 중, "))
         self.assertIn("지연 약 19 ms", song.view.monitor_status.get())  # VER1: unchanged
-        self.wait_for(lambda: "VER1 스냅" in stage_texts())
+        self.wait_for(lambda: "스냅 VER1" in stage_texts())
         song.monitor.native.pitch = lambda: (0.0, 0.0, 0.0)  # silent: the period is unknown
         song.toggle_listen(7)
         self.assertIn("지연 최소 19 ms", song.view.monitor_status.get())
@@ -1419,6 +1453,20 @@ class ModeTests(unittest.TestCase):
         row = " ".join(self.row_texts(takes))
         self.assertIn("튠", row)
         self.assertNotIn("하드튠", row)
+        song.shutdown()
+
+    def test_takes_volume_slider_sets_live_playback_volume(self):
+        song = self.song_app()
+        takes = song.view.library
+        with patch.object(takes.desktop, "set_playback_volume") as volume:
+            takes.volume_scale.setValue(35)
+            volume.assert_called_with(0.35)
+            self.assertEqual(takes.volume_text.text(), "35%")
+            volume.side_effect = OSError("no wave-out")
+            takes.volume_scale.setValue(60)
+            self.assertEqual(takes.volume_text.text(), "—")
+        takes.desktop.set_playback_volume(0.35)  # the real Windows call must succeed
+        takes.desktop.set_playback_volume(1.0)
         song.shutdown()
 
     def test_badges_tell_tune_from_legacy_gate(self):
@@ -1455,11 +1503,12 @@ class ModeTests(unittest.TestCase):
     def test_ver4_button_listens_without_tune(self):
         song, native = self.listening_song()
         buttons = song.view.listen_buttons
-        self.assertEqual(list(buttons), [1, 3, 4, 5, 7, 9])
+        self.assertEqual(list(buttons), [4, 1, 2, 3, 5, 7, 8, 9])  # the 원음 switch first
         song.toggle_listen(4)
         self.assertTrue(song.monitor_on)
         self.assertEqual(song.monitor.autotune, 0)
         self.assertEqual(buttons[4].cget("text"), "ON")
+        self.assertTrue(song.view.dry_switch.isChecked())
         self.assertTrue(all(b.cget("text") == "OFF" for v, b in buttons.items() if v != 4))
         self.assertTrue(song.view.monitor_status.get().startswith("원음 듣는 중"))
         song.toggle_listen(4)
@@ -1545,6 +1594,7 @@ class ModeTests(unittest.TestCase):
         from unittest.mock import patch
 
         from audio_tower.config import SONG, load_mix
+        from audio_tower.tune.presets import MIX_ALWAYS
 
         song, native = self.listening_song()
         self.assertFalse(song.view.mix.get())
@@ -1565,9 +1615,50 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(song.view.status.get(), "원음과 믹스 적용 완료")
         song.toggle_listen(3)  # VER3 tunes with its own chain: the switch is passed, DLL skips
         self.assertEqual(native.calls[-1], ("tune", 2, None, 3, "mix"))
-        song.view.mix_box.invoke()
-        self.assertEqual(native.calls[-1], ("tune", 2, None, 3))
+        # ... so the switch changes nothing there: off, saying why, showing the chain's mix.
+        box = song.view.mix_box
+        self.assertFalse(box.isEnabled())
+        self.assertTrue(box.isChecked())
+        self.assertEqual(box.toolTip(), MIX_ALWAYS)
+        self.assertNotIn("믹스", song.view.monitor_status.get())
+        song.toggle_listen(4)
+        self.assertTrue(box.isEnabled())
+        box.invoke()
+        self.assertEqual(native.calls[-1], ("tune", 0, None, 3))
         self.assertFalse(load_mix(self.folder / SONG.settings_name))
+        song.shutdown()
+
+    def test_mix_switch_is_off_where_it_changes_nothing(self):
+        """믹스 acts on 스냅, 자연 and 원음 only. Tune off, a built-in mix (VER3 에코's own
+        chain, 그립, 글라이드, 무대) and 플로우 leave it off with the reason; its saved value
+        stays."""
+        from audio_tower.tune.presets import MIX_ALWAYS, MIX_NEEDS_PRESET, MIX_NEVER
+
+        song, native = self.listening_song()
+        song.update_buttons()
+        box = song.view.mix_box
+        self.assertFalse(box.isEnabled())
+        self.assertEqual(box.toolTip(), MIX_NEEDS_PRESET)
+        self.assertEqual(box.accessibleDescription(), MIX_NEEDS_PRESET)
+        song.toggle_listen(1)
+        self.assertTrue(box.isEnabled())
+        self.assertFalse(box.isChecked())  # the saved value
+        for version, checked, why in ((3, True, MIX_ALWAYS), (5, True, MIX_ALWAYS),
+                                      (7, True, MIX_ALWAYS), (8, True, MIX_ALWAYS),
+                                      (9, False, MIX_NEVER), (4, False, ""), (2, False, "")):
+            song.toggle_listen(version)
+            self.assertEqual((box.isEnabled(), box.isChecked()), (not why, checked), version)
+            if why:
+                self.assertEqual(box.toolTip(), why)
+                self.assertEqual(box.accessibleDescription(), why)
+        self.assertFalse(song.mix)  # never written by a preset's own mix
+        box.invoke()
+        self.assertTrue(song.mix)
+        song.toggle_listen(9)
+        self.assertFalse(box.isChecked())
+        song.toggle_listen(9)  # tune off: the saved value again
+        self.assertEqual((box.isEnabled(), box.isChecked()), (False, True))
+        self.assertTrue(song.mix)
         song.shutdown()
 
     def test_mix_switch_is_off_with_the_presets_and_keeps_its_value(self):
@@ -1575,6 +1666,7 @@ class ModeTests(unittest.TestCase):
         value; it comes back on with the presets."""
         from test_monitor import FakeNative
 
+        from audio_tower.tune.presets import MIX_NEEDS_PRESET
         from audio_tower.ui.routing import NO_TUNE_OUTPUT
 
         song = self.song_app(mix=True)
@@ -1590,11 +1682,15 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(pill.toolTip(), NO_TUNE_OUTPUT)
         self.assertIn(NO_TUNE_OUTPUT, pill.accessibleDescription())
         self.give_headphones(song, FakeNative())
+        self.assertFalse(box.isEnabled())  # no preset runs yet: nothing to mix
+        self.assertEqual(box.toolTip(), MIX_NEEDS_PRESET)
+        song.toggle_listen(1)
         self.assertTrue(box.isEnabled())
         self.assertTrue(box.isChecked())
         self.assertNotEqual(box.toolTip(), NO_TUNE_OUTPUT)
-        self.assertIn("Ctrl+T", pill.toolTip())
-        self.assertEqual(pill.accessibleDescription(), "꺼짐")  # its state, in words
+        song.toggle_listen(1)
+        self.assertIn("Alt+1", pill.toolTip())
+        self.assertEqual(pill.accessibleDescription(), "꺼짐. 단축키 Alt+1")  # its state, its key
         self.assertFalse(pill.isChecked())
         song.shutdown()
 
@@ -1606,16 +1702,39 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(song.view.listen_buttons[4].cget("text"), "ON")
         song.shutdown()
 
-    def test_noise_gate_switch_is_gone(self):
-        song, native = self.listening_song()
-        self.assertFalse(hasattr(song.view, "noise_gate_check"))
+    def test_alt_digits_follow_the_preset_grid_and_the_letters_still_work(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
 
-        texts = [w.text() for w in self.root.findChildren(QLabel)]
-        texts += [w.text() for w in self.root.findChildren(QAbstractButton)]
-        self.assertIn("키 밖 음 허용", texts)  # the search sees the switches
-        self.assertNotIn("노이즈 게이트", texts)
-        song.toggle_listen(4)
-        self.assertEqual([c for c in native.calls if c[0] == "gate"], [])
+        song, native = self.listening_song()
+        self.show()
+        buttons = song.view.listen_buttons
+
+        def alt(digit):
+            QTest.keyClick(self.root, getattr(Qt.Key, f"Key_{digit}"), Qt.KeyboardModifier.AltModifier)
+            self.pump()
+
+        alt(7)  # the last of the grid: 플로우
+        self.assertEqual(buttons[9].cget("text"), "ON")
+        alt(4)  # the top row's last: 그립
+        self.assertEqual(buttons[5].cget("text"), "ON")
+        self.assertEqual(buttons[9].cget("text"), "OFF")
+        alt(4)  # again: off
+        self.assertEqual(buttons[5].cget("text"), "OFF")
+        self.key("t")  # the first key, kept: 스냅
+        self.assertEqual(buttons[1].cget("text"), "ON")
+        self.key("t")
+        alt(8)  # past the grid: nothing
+        alt(0)
+        self.assertTrue(all(buttons[v].cget("text") == "OFF" for v in (1, 2, 3, 5, 7, 8, 9)))
+        # The F1 sheet: Alt+digit by the grid's rows, names without VER codes, the first keys
+        # once, and 원음's Ctrl+I.
+        rows = [row for group in song.shortcut_rows() for row in group]
+        self.assertIn(("Alt+1~4", "스냅 / 자연 / 에코 / 그립 켜기/끄기"), rows)
+        self.assertIn(("Alt+5~7", "글라이드 / 무대 / 플로우 켜기/끄기"), rows)
+        self.assertIn(("", "예전 키 Ctrl+T, N, U, K, J, 8, 9도 같은 순서로 됩니다"), rows)
+        self.assertIn(("Ctrl+I", "튠 없이 부르기 (원음) 켜기/끄기"), rows)
+        self.assertFalse([action for _key, action in rows if "VER" in action])
         song.shutdown()
 
     def test_untuned_take_is_saved_as_recorded(self):

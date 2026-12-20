@@ -66,19 +66,12 @@ def settle(app, rounds=6):
 
 
 class QtPage(unittest.TestCase):
-    """Builds pages in a QApplication of its own and shuts it down afterwards: a live
-    QApplication sends ui.dialogs to Qt, which the Tk tests that run later must not see."""
+    """Builds pages in the run's one QApplication, left alive for the later modules: after
+    a shutdown every later stylesheet apply takes about 0.5 s instead of a few ms."""
 
     @classmethod
     def setUpClass(cls):
-        cls.owned = QApplication.instance() is None
         cls.qt = QApplication.instance() or QApplication([])
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls.owned:
-            cls.qt.processEvents()
-            cls.qt.shutdown()
 
 
 def _desk(calls, live=True):
@@ -427,6 +420,7 @@ class QtAppMixerPage(QtPage):
         self.assertNotEqual(row["mute"].property("danger"), "true")
         self.assertEqual(row["mute"].size(), size)
         self.assertFalse(row["badge"].on)  # the code goes grey: the app is not heard
+        self.assertEqual(row["badge"].text(), "C")  # Chrome keeps its code
         mixer.reset()
         self.assertEqual(controls.apps, {})
         self.assertEqual(row["boost_text"].text(), "100%")
@@ -552,8 +546,16 @@ class QtAppMixerPage(QtPage):
     def test_disabled_boost_dims_its_readout_and_says_why(self):
         from types import SimpleNamespace
 
+        from PySide6.QtWidgets import QLabel
+
         from audio_tower.platforms.windows.booster import Controls
-        from audio_tower.qtui.app_mixer import BOOST_OFF, NOT_LISTED, AppMixer
+        from audio_tower.qtui.app_mixer import (
+            BOOST_OFF,
+            BOOST_RULE,
+            NOT_LISTED,
+            NOT_LISTED_MARK,
+            AppMixer,
+        )
 
         session = {"Key": "game", "Name": "Game", "Output": "헤드폰", "Percent": 40,
                    "Muted": False, "Playing": True}
@@ -567,15 +569,27 @@ class QtAppMixerPage(QtPage):
         self.assertFalse(row["boost"].isEnabled())
         self.assertEqual(row["boost_text"].property("tone"), "faint")
         self.assertEqual(row["boost"].toolTip(), BOOST_OFF)
-        # Off the list, the cell says so in place of a slider that would look stuck; the
-        # whole reason stays on hover.
+        # Off the list, the cell holds a quiet dash in place of a slider that would look stuck;
+        # the reason is said once under the list, and stays on hover and for a screen reader.
         self.assertTrue(row["boost"].isHidden())
         self.assertTrue(row["boost_text"].isHidden())
         self.assertFalse(row["unlisted"].isHidden())
-        self.assertEqual(row["unlisted"].text(), NOT_LISTED)
+        self.assertEqual(row["unlisted"].text(), NOT_LISTED_MARK)
+        # Other apps never take a letter: the program's icon (here the neutral tile).
+        self.assertEqual(row["badge"].text(), "")
+        self.assertIsNotNone(row["badge"].icon)
+        self.assertEqual(row["unlisted"].accessibleName(), NOT_LISTED)
         self.assertEqual(row["unlisted"].toolTip(), BOOST_OFF)
         self.assertEqual(row["unlisted"].accessibleDescription(), BOOST_OFF)
+        notes = [label.text() for label in mixer.frame.findChildren(QLabel)]
+        self.assertEqual(sum(BOOST_RULE in text for text in notes), 1)
         self.assertEqual(row["status"].text(), "재생 중")  # a tag, as 녹화 소리 shows its rows
+        # Devices go device first, as 소리 길 names them; Windows' own name on hover.
+        session["Output"] = "헤드폰(JBL Tour Pro 3)"
+        host.state["Output"] = {"Name": "헤드폰 (MiniFuse 1)"}
+        mixer.update()
+        self.assertEqual(row["out"].full(), "JBL Tour Pro 3 (헤드폰)")
+        self.assertEqual(mixer.route.full(), "MiniFuse 1 (헤드폰)")
         host.state["Apps"] = [{"Key": "game", "IsBoosting": False}]
         mixer.update()
         self.assertTrue(row["boost"].isEnabled())
@@ -675,7 +689,8 @@ class QtAppMixerPage(QtPage):
         mixer.update()
         settle(self.qt)
         a, b = mixer.rows["a"], mixer.rows["b"]
-        expected = [a["mute"], a["volume"], a["boost"], b["mute"], b["volume"], b["unlisted"],
+        # The quiet dash (증폭 못 함) is not a stop: its reason is the list's footnote.
+        expected = [a["mute"], a["volume"], a["boost"], b["mute"], b["volume"],
                     mixer.reset_button, mixer.sink]
         a["mute"].setFocus(Qt.FocusReason.TabFocusReason)
         seen = [QApplication.focusWidget()]

@@ -12,8 +12,8 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -23,14 +23,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
+from ..core.routes import device_label
 from . import theme
 from .dialogs import Sheet
-from .kit import UNDO_MS, Combo, Group, Watch, focus_ring, key_focus, pill, separator, set_why
+from .kit import UNDO_MS, Combo, Group, MarkRow, PlayState, Watch, pill, separator, set_why
 from .theme import polish
 
 PAGE_STYLE = f"""
@@ -57,17 +57,31 @@ SPACING = 16
 ROW_HEIGHT = 52
 # Which apps can be boosted is the 볼륨 엔진's own list (the apps it finds with a sound
 # session on an output device, less Audio Tower itself); Audio Tower has no way to add one.
-BOOST_OFF = "추가 증폭할 수 있는 앱은 볼륨 엔진이 정합니다. 이 앱은 그 목록에 없고, 여기서 넣을 수 없습니다."
-# In place of the 추가 증폭 slider for an app the 볼륨 엔진 cannot boost: plain secondary
-# words with an info glyph (Explained), BOOST_OFF on hover and as their accessible description.
-NOT_LISTED = "증폭 목록에 없음"
+BOOST_OFF = ("이 앱은 추가 증폭할 수 없습니다. 증폭할 수 있는 앱은 볼륨 엔진이 정하고, "
+             "Audio Tower에서 넣을 수 없습니다.")
+# In place of the 추가 증폭 slider for an app the 볼륨 엔진 cannot boost: a quiet dash in the
+# reading's column, so the cell never reads as a broken slider and three such rows are not
+# three times the same words. The reason is said once, under the list (BOOST_RULE); each
+# cell keeps it on hover and for a screen reader, which hears NOT_LISTED.
+NOT_LISTED = "증폭 못 함"
+NOT_LISTED_MARK = "—"
+BOOST_RULE = "추가 증폭할 수 있는 앱은 볼륨 엔진이 정하고, Audio Tower에서 넣을 수 없습니다."
 NO_SINK = "증폭에는 여분의 출력 장치가 필요합니다."
 RESET_TEXT, UNDO_TEXT = "증폭 모두 해제", "다시 켜기"
 RESET_TIP = "모든 앱의 추가 증폭을 100%로 되돌립니다"
 UNDO_TIP = "방금 해제한 증폭을 다시 켭니다"
 WAITING = "Volume Booster 연결 중"
+# Every word the state column says, so its ring keeps one place (kit.PlayState).
+STATE_WORDS = ("재생 중", "음소거", "대기", "증폭 중", "앱 종료됨", "오류")
 
 WEIGHTS = {"regular": 400, "medium": 500, "semibold": 600, "bold": 700}
+
+
+def output_label(name):
+    """An output as 소리 길 names it (device_label: "JBL Tour Pro 3 (헤드폰)"), and Windows'
+    own endpoint name for its tooltip when the two differ."""
+    label = device_label(name or "")
+    return label, (name if name and label != name else "")
 
 
 def type_css(size, weight="regular"):
@@ -126,28 +140,94 @@ def paint_tag(label, kind, text, role=None):
 
 # --- codes and glyphs: what a row is about, as the 소리 길 cards name it -------------------------
 
-class Code(QLabel):
-    """A sound's code, as the 소리 길 cards draw it (paths.Code): a rounded square with its
-    letter (V, C, M, or an app's initial), tinted with its role while the sound runs, grey
-    while it does not. on is read by tests and screen readers' descriptions."""
+def app_glyph(size=22) -> QPixmap:
+    """An app whose program is not known: a neutral window tile, never a letter (a letter would
+    read as a sound code: V, C, M)."""
+    ratio = 2.0
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    fill = QColor(theme.WHITE)  # QColor does not read a stylesheet rgba(): it gave opaque black
+    fill.setAlphaF(.08)
+    p.setBrush(fill)
+    p.drawRoundedRect(QRectF(0, 0, size, size), 6, 6)
+    p.setPen(QPen(QColor(theme.QUIET), 1.3))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(5, 6, size - 10, size - 12), 2, 2)
+    p.drawLine(QPointF(5, 9.5), QPointF(size - 5, 9.5))
+    p.end()
+    return pixmap
 
-    def __init__(self, letter, color, size=LEAD, name=""):
+
+def faded(pixmap, opacity=.45) -> QPixmap:
+    """An idle app's icon, greyed back into the card."""
+    out = QPixmap(pixmap.size())
+    out.setDevicePixelRatio(pixmap.devicePixelRatio())
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setOpacity(opacity)
+    p.drawPixmap(0, 0, pixmap)
+    p.end()
+    return out
+
+
+# The type ramp (DESIGN.md, The Three Steps Rule): a code's letter takes the largest step that
+# fits 55% of its badge, never below 11, so a 20 px badge reads 11 and a 24 px one 13.
+RAMP = (11, 12, 13, 15, 20, 22)
+
+
+def code_letter_px(size):
+    return max([step for step in RAMP if step <= size * .55] or [RAMP[0]])
+
+
+class Code(QLabel):
+    """A sound's code, the one badge every view draws (paths, console, gamebar, mixer reuse
+    it): a rounded square with its letter (V, C, M), tinted with its role while the sound
+    runs, grey while it does not. Other apps never take a letter (it would read as one of
+    those codes): show_icon puts the program's own icon in its place (app_glyph's neutral
+    tile when it is not known), greyed while the app is not heard. on is read by tests and
+    screen readers' descriptions."""
+
+    def __init__(self, letter, color, size=20, name=""):
         super().__init__(letter)
-        self.color, self.on = color, None
+        self.color, self.on, self.icon = color, None, None
         self.setFixedSize(size, size)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setAccessibleName(name or letter)
         self.paint(False)
 
+    def show_icon(self, pixmap):
+        """The program's icon (a QPixmap), in place of a letter."""
+        if pixmap is self.icon:
+            return
+        self.icon = pixmap
+        on, self.on = self.on, None
+        self.paint(bool(on))
+
+    def show_letter(self, letter):
+        if self.icon is None and self.text() == letter:
+            return
+        self.icon = None
+        self.setText(letter)
+        on, self.on = self.on, None
+        self.paint(bool(on))
+
     def paint(self, on):
         if on == self.on:
             return
         self.on = on
-        size = self.width()
+        if self.icon is not None:
+            self.setStyleSheet("background: transparent;")
+            self.setPixmap(self.icon if on else faded(self.icon))
+            return
+        size = self.height()  # a two-letter code (MR) is wider, never taller
         back = theme.rgba(self.color, .2) if on else theme.rgba(theme.WHITE, .08)
         ink = self.color if on else theme.QUIET
         self.setStyleSheet(f"background: {back}; color: {ink}; border-radius: {round(size * .3)}px;"
-                           f" font-size: {round(size * .52)}px; font-weight: 700;")
+                           f" font-size: {code_letter_px(size)}px; font-weight: 700;")
 
 
 def stroke(color, width=1.4):
@@ -278,11 +358,13 @@ def settings_page(style=""):
 
 
 HEADING_HEIGHT = 28  # one height for every heading, with a button at its right or not
+TITLE = 15  # DESIGN's Title role: a group heading over its grouped list
 
 
 def heading(text, action=None, lead=None):
-    """A group's heading: 13 px semibold over the group, its left edge on the group's text,
-    an optional code before it and an optional button (or any widget) at its right. Every
+    """A group's heading in the Title role (15 px semibold, as Windows 장치 on 소리 길) over the
+    group, its left edge on the group's text, an optional code before it and an optional
+    button (or any widget) at its right. Every
     heading is as tall as a button, so each group sits the same distance under its title.
     Returns (heading widget, title)."""
     holder = QWidget()
@@ -292,7 +374,7 @@ def heading(text, action=None, lead=None):
     line.setSpacing(8)
     if lead is not None:
         line.addWidget(lead, 0, Qt.AlignmentFlag.AlignVCenter)
-    title = Text(text, size=13, weight="semibold")
+    title = Text(text, size=TITLE, weight="semibold")
     line.addWidget(title, 1, Qt.AlignmentFlag.AlignVCenter)
     if action is not None:
         line.addWidget(action, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -320,14 +402,14 @@ def footnote(text="", tone="quiet"):
 def group_line(group, lead=None, height=44, spacing=LEAD_GAP):
     """A row on a grouped list (kit.Group), built by the caller: a separator first if rows
     came before, inset to where the text starts (past a lead), as macOS draws it. Returns
-    (row, its layout) with the lead in place."""
+    (row, its layout) with the lead in place; kit.Marks can tint the row (MarkRow)."""
     if group.rows:
         rule = QWidget()
         box = QHBoxLayout(rule)
         box.setContentsMargins(INSET + (LEAD + spacing if lead is not None else 0), 0, 0, 0)
         box.addWidget(separator())
         group.list.addWidget(rule)
-    row = QWidget()
+    row = MarkRow()
     row.setFixedHeight(height)
     line = QHBoxLayout(row)
     line.setContentsMargins(INSET, 0, INSET, 0)
@@ -357,62 +439,6 @@ class Text(QLabel):
             polish(self, tone=tone)
 
     config = configure
-
-
-class Explained(Text):
-    """Plain secondary words whose explanation is their tooltip, with a small drawn info
-    glyph after them that says there is more on hover; a screen reader hears the explanation
-    as their description. Tab stops on them too: the keyboard's focus ring shows the
-    explanation as the mouse does."""
-
-    GLYPH, GLYPH_GAP = 12, 5
-
-    def __init__(self, text, why, tone="quiet", size=12):
-        super().__init__(text, tone=tone, size=size)
-        self.setToolTip(why)
-        self.setAccessibleName(text)
-        self.setAccessibleDescription(why)
-        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setContentsMargins(3, 0, 0, 0)  # room for the focus ring before the words
-
-    def _words_width(self):
-        room = self.contentsRect().width() - self.GLYPH - self.GLYPH_GAP
-        return max(0, min(self.fontMetrics().horizontalAdvance(self.text()), room))
-
-    def focusInEvent(self, event):
-        super().focusInEvent(event)
-        if key_focus(self):
-            QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self)
-        self.update()
-
-    def focusOutEvent(self, event):
-        super().focusOutEvent(event)
-        QToolTip.hideText()
-        self.update()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        fm = self.fontMetrics()
-        room = self.contentsRect()
-        width = self._words_width()
-        # The info glyph: a thin circle with an i, in the words' quiet grey, on their centre.
-        d = self.GLYPH
-        x = room.left() + width + self.GLYPH_GAP
-        cy = room.top() + room.height() / 2
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(theme.QUIET), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawEllipse(QRectF(x + .5, cy - d / 2 + .5, d - 1, d - 1))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.QUIET))
-        p.drawEllipse(QPointF(x + d / 2, cy - 2.6), .85, .85)
-        p.drawRoundedRect(QRectF(x + d / 2 - .65, cy - 1, 1.3, 4.4), .65, .65)
-        if key_focus(self):
-            top = room.top() + (room.height() - fm.height()) / 2
-            focus_ring(p, QRectF(room.left() - 3, top - 3, width + self.GLYPH_GAP + d + 6,
-                                 fm.height() + 6), theme.CONTROL_RADIUS)
-        p.end()
 
 
 class Elided(QLabel):
@@ -576,10 +602,12 @@ class MuteButton(QPushButton):
 def cells(layout, widgets):
     """Lay widgets out on COLUMNS: fixed cells keep their width, the rest share by stretch up
     to their caps; what is left past the caps opens before the last (state) column, which
-    stays at the right edge."""
+    stays at the right edge. The state column is never narrower than its PlayState, whose
+    width follows the font found, so the ring and words end on the column's right edge."""
     for index, (widget, spec) in enumerate(zip(widgets, COLUMNS, strict=True)):
         if index == len(COLUMNS) - 1:
             layout.addStretch(0)  # a spacer takes no SPACING of its own
+            spec = max(spec, PlayState.width_for(STATE_WORDS))
         if isinstance(spec, tuple):
             widget.setSizePolicy(QSizePolicy.Policy.Ignored, widget.sizePolicy().verticalPolicy())
             widget.setMinimumWidth(0)
@@ -594,15 +622,32 @@ def db_text(percent):
     return "0.0 dB" if percent <= 100 else f"+{20 * math.log10(percent / 100):.1f} dB"
 
 
+def is_chrome(key):
+    return (key or "").casefold().removesuffix(".exe") == "chrome"
+
+
+_TILE = []
+
+
+def tile():
+    """The neutral tile for an app whose program is not known, drawn once."""
+    if not _TILE:
+        _TILE.append(app_glyph())
+    return _TILE[0]
+
+
 def initial(name):
     name = (name or "").strip()
     return name[:1].upper() if name else "?"
 
 
 class AppMixer:
-    def __init__(self, root, host):
+    def __init__(self, root, host, names=None):
         self.root = root
         self.host = host
+        # The programs behind the sessions (console.AppNames, shared with the 다른 앱 card):
+        # each app's own icon for its row. None (tests, off Windows): the neutral tile.
+        self.names = names
         self.controls = host.controls
         self.rows = {}
         self.devices = []
@@ -614,7 +659,7 @@ class AppMixer:
         captions = QHBoxLayout()
         captions.setContentsMargins(INSET + 1, 0, INSET + 1, 0)
         captions.setSpacing(SPACING)
-        title = Text("앱", size=13, weight="semibold")
+        title = Text("앱", size=TITLE, weight="semibold")
         labels = [title] + [Text(t, tone="quiet", size=11, weight="semibold")
                             for t in ("", "Windows 음량", "추가 증폭", "상태")]
         labels[-1].setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -635,7 +680,7 @@ class AppMixer:
         self.list.addWidget(self.empty)
         column.addWidget(board)
         column.addSpacing(8)
-        column.addWidget(footnote("Windows가 앱별 음량과 음소거를 기억합니다."))
+        column.addWidget(footnote(f"Windows가 앱별 음량과 음소거를 기억합니다. {BOOST_RULE}"))
 
         # 추가 증폭: where the boosted sound ends up, and the spare device it goes through.
         # For a while after it clears the boosts, the same button puts them back (as 모두 중지
@@ -704,7 +749,7 @@ class AppMixer:
         sink = (self.host.state.get("Sink") or {}).get("Name", "")
         if self.controls.apps or not sink or sink in self.agreed:
             return True
-        sheet = Sheet(self.frame, f"증폭하면 {sink} 장치가 음소거됩니다",
+        sheet = Sheet(self.frame, f"증폭하면 {device_label(sink)} 장치가 음소거됩니다",
                       "증폭한 소리는 이 장치를 거쳐 나갑니다. 증폭하는 동안 이 장치에서는 소리가 나지 않습니다.\n"
                       "증폭은 '증폭 모두 해제'를 누르거나 Audio Tower를 닫으면 해제됩니다.", "warning")
         sheet.add("취소", False)
@@ -781,11 +826,12 @@ class AppMixer:
         layout.setContentsMargins(INSET, 0, INSET, 0)
         layout.setSpacing(SPACING)
         row = {"frame": frame, "dragging": False, "pending": 0, "muted_on": False,
-               "playing": False, "letter": ""}
+               "playing": False}
 
-        # The app's initial as the 소리 길 codes draw C: tinted blue (apps) while it plays and
-        # is heard, grey while it waits or is muted.
-        row["badge"] = Code("", theme.CHROME)
+        # What the 소리 길 board draws for the app: Chrome's C code, tinted blue (apps) while
+        # it plays and is heard; any other app its program's icon (the neutral tile when not
+        # known), never a letter. Grey while it waits or is muted.
+        row["badge"] = Code("", theme.CHROME, LEAD)
         names = QWidget()
         lines = QVBoxLayout(names)
         lines.setContentsMargins(0, 0, 0, 0)
@@ -831,7 +877,14 @@ class AppMixer:
                 line.addWidget(row["db"])
                 # An app off the 볼륨 엔진's list has no boost to set: the cell says so in
                 # place of a slider that would only look stuck.
-                row["unlisted"] = Explained(NOT_LISTED, BOOST_OFF)
+                row["unlisted"] = Text(NOT_LISTED_MARK, tone="quiet", tabular=True, size=13,
+                                       weight="medium")
+                # Under the percent the slider would read (past the dB column).
+                row["unlisted"].setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                row["unlisted"].setContentsMargins(0, 0, row["db"].maximumWidth() + line.spacing(), 0)
+                row["unlisted"].setToolTip(BOOST_OFF)
+                row["unlisted"].setAccessibleName(NOT_LISTED)
+                row["unlisted"].setAccessibleDescription(BOOST_OFF)
                 row["unlisted"].setSizePolicy(QSizePolicy.Policy.Ignored,
                                               QSizePolicy.Policy.Preferred)
                 row["unlisted"].hide()
@@ -864,14 +917,15 @@ class AppMixer:
 
         volume = slider_cell("volume", 0, 100, 1, "chrome")
         boost = slider_cell("boost", 100, 400, 5, "chrome")
-        row["status"] = tag()
+        # Whether it plays as 소리 길's 다른 앱 rows say it: the 14 px ring and the words.
+        row["status"] = PlayState(STATE_WORDS)
         status = QWidget()
         hold = QHBoxLayout(status)
         hold.setContentsMargins(0, 0, 0, 0)
         hold.addStretch(1)
         hold.addWidget(row["status"], 0, Qt.AlignmentFlag.AlignVCenter)
         cells(layout, [row["badge"], names, volume, boost, status])
-        frame.controls = (row["mute"], row["volume"], row["boost"], row["unlisted"])
+        frame.controls = (row["mute"], row["volume"], row["boost"])
         self.list.addWidget(frame)
         return row
 
@@ -890,10 +944,10 @@ class AppMixer:
             polish(row["name"], tone=want)
 
     @staticmethod
-    def _status(row, text, kind, error=""):
+    def _status(row, text, playing, tone="", error=""):
         if error:
-            text, kind = "오류", "error"
-        paint_tag(row["status"], kind, text, "chrome")
+            text, tone = "오류", "error"
+        row["status"].show_state(text, playing and not error, tone)
         row["error"].configure(text=error)
         if row["error"].isHidden() != (not error):
             row["error"].setVisible(bool(error))
@@ -904,9 +958,10 @@ class AppMixer:
         sink, output = state.get("Sink"), state.get("Output")
         error = state.get("Error")
         if output:
-            self.route.configure(text=output["Name"], tone="")
+            label, raw = output_label(output["Name"])
+            self.route.configure(text=label, tip=raw, tone="")
         else:
-            self.route.configure(text="증폭 연결 안 됨" if error else WAITING,
+            self.route.configure(text="증폭 연결 안 됨" if error else WAITING, tip="",
                                  tone="red" if error else "quiet")
         self.route_mark.paint(bool(output))
         self.route_mark.setAccessibleDescription("켜짐" if output else "꺼짐")
@@ -914,16 +969,20 @@ class AppMixer:
             (d["Id"], d["Name"]) for d in state.get("SinkCandidates") or []]
         if devices != self.devices:
             self.devices = devices
-            self.sink.configure(values=[name for _, name in devices])
+            self.sink.configure(values=[device_label(name) if key else name for key, name in devices])
+            for index, (key, name) in enumerate(devices):  # Windows' own name on hover
+                self.sink.setItemData(index, name if key else "", Qt.ItemDataRole.ToolTipRole)
             self.sink.current(next((i for i, d in enumerate(devices)
                                     if d[0] == self.controls.sink), 0))
         if self.undo and (error or not sink):
             self.clear_undo()  # nothing to boost through any more
         self.note.configure(text=error or (
-            f"증폭하는 동안 {sink['Name']} 장치는 음소거됩니다. 지금 듣지 않는 장치인지 확인하세요."
+            f"증폭하는 동안 {device_label(sink['Name'])} 장치는 음소거됩니다. 지금 듣지 않는 장치인지 확인하세요."
             if sink else NO_SINK), tone="red" if error else "amber")
         apps = {a["Key"]: a for a in state.get("Apps") or []}
         sessions = {a["Key"]: a for a in state.get("Sessions") or []}
+        if self.names is not None:
+            self.names.want([key for key in sessions if not is_chrome(key)])
         changed = False
         for key in self.rows.keys() - sessions.keys() - self.controls.apps.keys():
             frame = self.rows.pop(key)["frame"]
@@ -945,12 +1004,14 @@ class AppMixer:
                 row["badge"].setAccessibleName(name)
                 row["volume"].setAccessibleName(f"{name} 음량")
                 row["boost"].setAccessibleName(f"{name} 증폭")
-            letter = initial(session["Name"])
-            if letter != row["letter"]:
-                row["letter"] = letter
-                row["badge"].setText(letter)
+            if is_chrome(key):
+                row["badge"].show_letter("C")
+            else:
+                icon = self.names.icon(key) if self.names is not None else None
+                row["badge"].show_icon(icon if icon is not None else tile())
             boosting = app.get("IsBoosting")
-            row["out"].configure(text=output["Name"] if boosting and output else session["Output"])
+            label, raw = output_label(output["Name"] if boosting and output else session["Output"])
+            row["out"].configure(text=label, tip=raw)
             if not row["dragging"] and time.monotonic() >= row["pending"]:
                 row["muted_on"] = bool(session["Muted"])
                 for kind, value in (("volume", session["Percent"]),
@@ -974,19 +1035,17 @@ class AppMixer:
                 for part in (row["boost"], row["boost_text"], row["db"]):
                     part.setVisible(not unlisted)
                 row["unlisted"].setVisible(unlisted)
-            # Mute is said once, by the crossed-out speaker and the quiet row; a muted app
-            # that plays is not heard, so its tag goes grey.
-            if boosting:
-                status, kind = "증폭 중", "check"
-            elif session["Playing"]:
-                status, kind = "재생 중", "out" if session["Muted"] else "in"
-            else:
-                status, kind = "대기", "out"
-            self._status(row, status, kind, app.get("Error", ""))
+            # As 소리 길 says it: a muted app is not heard, so it reads 음소거 with a grey dot;
+            # 증폭 중 is yellow (the device it goes through is muted), its ring still blue
+            # while it plays.
+            heard = bool(session["Playing"]) and not session["Muted"]
+            status = ("증폭 중" if boosting else "음소거" if session["Muted"]
+                      else "재생 중" if session["Playing"] else "대기")
+            self._status(row, status, heard, "check" if boosting else "", app.get("Error", ""))
         for key in self.rows.keys() - sessions.keys():
             row = self.rows[key]
             row["playing"] = False
             self._paint(row)
-            self._status(row, "앱 종료됨", "out")
+            self._status(row, "앱 종료됨", False)
         if changed:
             self._rules()

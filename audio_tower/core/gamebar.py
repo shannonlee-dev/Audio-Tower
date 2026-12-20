@@ -34,5 +34,5 @@ def preview(all_audio, mic, voice, chrome, chat, local=False, silent=False):
         browser = (("포함 가능", "공유를 꺼도 브라우저 재생음이 담길 수 있습니다.")
                    if all_audio else ("제외", "게임과 별도로 재생되는 Chrome 소리"))
     other = (("포함 가능", "메신저 알림과 다른 앱 소리도 확인하세요.")
-             if all_audio else ("제외", "다른 앱에서 재생되는 소리 기준"))
+             if all_audio else ("제외", "다른 앱에서 재생되는 소리와 알림"))
     return game, team, me, browser, other

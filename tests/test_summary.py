@@ -8,6 +8,7 @@ from audio_tower.ui.routing import (
     CAPTURE_AUDIO_OFF,
     CAPTURE_MIC_OFF,
     RECORD_ROWS,
+    Heard,
     capture_off,
     listen_part,
     listeners_name,
@@ -47,9 +48,9 @@ class JosaTests(unittest.TestCase):
 
 class SendPartTests(unittest.TestCase):
     def test_names_the_listener_and_what_it_gets(self):
-        part = send_part(["Discord"], True, False, True, False, tune="VER1 스냅")
+        part = send_part(["Discord"], True, False, True, False, tune="스냅 VER1")
         self.assertEqual(part.title, "Discord가 듣는 소리")
-        self.assertEqual(part.main, "내 목소리, 튠 VER1 스냅")
+        self.assertEqual(part.main, "내 목소리, 튠 스냅 VER1")
         self.assertEqual((part.voice, part.chrome), (True, False))
         part = send_part(["Discord"], True, False, True, True)
         self.assertEqual(part.main, "내 목소리와 Chrome")
@@ -61,7 +62,7 @@ class SendPartTests(unittest.TestCase):
     def test_nothing_is_heard_without_the_cable_or_while_it_is_muted(self):
         part = send_part(["Discord"], False, False, True, True)
         self.assertEqual(part.main, "보내는 소리 없음")
-        self.assertIn("VB-CABLE", part.detail)
+        self.assertEqual(part.detail, "")  # the 가상 마이크 card says why, once
         self.assertFalse(part.voice or part.chrome)
         part = send_part(["Discord"], True, True, True, False)
         self.assertEqual(part.main, "들리는 소리 없음")
@@ -86,6 +87,32 @@ class ListenPartTests(unittest.TestCase):
         self.assertEqual(part.main, "들리는 소리 없음")
         self.assertEqual(part.detail, "내 목소리는 듣지 않습니다.")
 
+    def test_names_every_device_my_voice_is_heard_on(self):
+        part = listen_part(["JBL Tour Pro 3", "MiniFuse 1 Start"], True, ["Spotify"])
+        self.assertEqual(part.title, "JBL Tour Pro 3과 MiniFuse 1 Start로 듣는 소리")
+        self.assertEqual(part.main, "내 목소리, Spotify")
+        part = listen_part([Heard("JBL Tour Pro 3", True, ("Chrome", "Spotify")),
+                            Heard("MiniFuse 1 Start", True, ("Chrome", "Spotify"))])
+        self.assertEqual(part.title, "JBL Tour Pro 3과 MiniFuse 1 Start로 듣는 소리")
+        part = listen_part(["MiniFuse 1 Start", "JBL Tour Pro 3"], True, [])
+        self.assertEqual(part.title, "MiniFuse 1 Start와 JBL Tour Pro 3으로 듣는 소리")
+        self.assertEqual(listen_part([], True, []).main, "들리는 소리 없음")
+
+    def test_devices_that_hear_different_sounds_are_named_apart(self):
+        # The apps play on JBL only: the part is JBL's, and MiniFuse's own line says it
+        # hears my voice alone (never "both devices play Chrome").
+        part = listen_part([Heard("JBL Tour Pro 3", True, ("Chrome", "Spotify", "Discord")),
+                            Heard("MiniFuse 1 Start", True)])
+        self.assertEqual(part.title, "JBL Tour Pro 3으로 듣는 소리")
+        self.assertEqual(part.main, "내 목소리, Chrome, Spotify, Discord")
+        self.assertEqual(part.detail, "MiniFuse 1 Start에서는 내 목소리만 듣습니다.")
+        self.assertEqual(part.listener, "JBL Tour Pro 3")  # the band's label: who listens
+        self.assertTrue(part.voice and part.chrome)
+        part = listen_part([Heard("헤드폰", True, ("Spotify",)),
+                            Heard("스피커", False, ("Discord",), preview=True)])
+        self.assertEqual(part.detail, "스피커에서는 Discord, 가상 마이크로 가는 소리를 듣습니다.")
+        self.assertFalse(part.chrome)
+
     def test_final_listen_mute_and_no_device(self):
         part = listen_part("헤드폰", False, [], preview=True, receivers=["Discord"])
         self.assertEqual(part.main, "가상 마이크로 가는 소리")
@@ -94,7 +121,39 @@ class ListenPartTests(unittest.TestCase):
         self.assertEqual(part.main, "들리는 소리 없음")
         self.assertFalse(part.voice)
         part = listen_part("", True, [])
-        self.assertEqual(part.title, "듣는 장치 없음")
+        self.assertEqual((part.title, part.main, part.detail), ("듣는 소리", "들리는 소리 없음", ""))
+        self.assertFalse(part.voice)
+
+
+class ListenerLabelTests(unittest.TestCase):
+    """Each part is labelled by who listens, whatever its state (the band's label in both
+    heights); the sentence (title) stays for the tooltip and a screen reader."""
+
+    def test_the_virtual_mic_part_names_the_app_that_listens(self):
+        for args in ((True, False, True, False), (True, True, True, False),
+                     (True, False, False, False), (False, False, True, True)):
+            part = send_part(["Discord"], *args)
+            self.assertEqual(part.listener, "Discord", args)
+        self.assertEqual(send_part(["Discord", "OBS"], True, False, True, False).listener,
+                         "Discord 외 1개 앱")
+        # Nobody has the mic open: the label is the mic itself, never an empty slot.
+        self.assertEqual(send_part([], True, False, True, False).listener, "가상 마이크")
+        self.assertEqual(send_part(None, False, False, False, False).listener, "가상 마이크")
+
+    def test_the_listen_part_names_the_device(self):
+        for muted in (False, True):
+            part = listen_part("JBL Tour Pro 3", True, ["Chrome"], muted=muted)
+            self.assertEqual(part.listener, "JBL Tour Pro 3")
+        self.assertEqual(listen_part("헤드폰", False, [], preview=True).listener, "헤드폰")
+        part = listen_part(["JBL Tour Pro 3", "MiniFuse 1 Start"], True, [])
+        self.assertEqual(part.listener, "JBL Tour Pro 3 외 1개")
+        self.assertIn("MiniFuse 1 Start", part.title)  # every name, in the tooltip's sentence
+        self.assertEqual(listen_part("", True, []).listener, "듣는 장치")
+
+    def test_the_record_part_is_the_recording(self):
+        rows = record_preview(False, "cable", True, False, "same", True, False)
+        self.assertEqual(record_part(rows, "게임", "가상 마이크").listener, "녹화")
+        self.assertEqual(record_part(rows, "게임", "가상 마이크", CAPTURE_AUDIO_OFF).listener, "녹화")
 
 
 class RecordPartTests(unittest.TestCase):

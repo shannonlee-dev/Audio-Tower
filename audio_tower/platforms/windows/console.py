@@ -41,6 +41,20 @@ def cable_output(audio):
     return find(audio)
 
 
+def reload_audio(audio):
+    """Read the sound card list again. PortAudio reads it once, when it starts, so a device
+    installed while the app runs (VB-CABLE) is in Windows but not in audio's list until it
+    starts again. Only while none of audio's streams is open (the caller checks): stopping
+    PortAudio closes them under their owners. True when it ran."""
+    terminate = getattr(audio, "_terminate", None)
+    initialize = getattr(audio, "_initialize", None)
+    if terminate is None or initialize is None:
+        return False
+    terminate()
+    initialize()
+    return True
+
+
 def native_monitor():
     from .native import NativeMonitor
     return NativeMonitor()
@@ -49,6 +63,23 @@ def native_monitor():
 def loopback():
     from .native import LoopbackCapture
     return LoopbackCapture()
+
+
+def output_device(audio, name):
+    """The low-latency (WASAPI) output named name, as the console's endpoints name it, or
+    None when PortAudio does not list it."""
+    from .devices import LOW_LATENCY_HOST
+    hosts = audio.query_hostapis()
+    return next((i for i, d in enumerate(audio.query_devices())
+                 if hosts[d["hostapi"]]["name"] == LOW_LATENCY_HOST
+                 and d.get("max_output_channels", 0) >= 2 and d["name"].strip() == name.strip()),
+                None)
+
+
+def chrome_capture():
+    """Chrome's own sound alone (process loopback of the visible chrome.exe), for 키 찾기."""
+    from .chrome import ChromeCapture
+    return ChromeCapture()
 
 
 def open_settings(page):
@@ -71,6 +102,12 @@ def saved_settings():
             return flag(key, "AudioCaptureEnabled"), flag(key, "MicrophoneCaptureEnabled")
     except OSError:
         return "미확인", "미확인"
+
+
+def taskbar():
+    """The taskbar button's overlay badge (the 상태 ring seen from a game)."""
+    from .taskbar import Taskbar
+    return Taskbar()
 
 
 def capture(base, monitor):

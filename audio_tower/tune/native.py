@@ -1,4 +1,4 @@
-"""ctypes binding of ta_tune.dll (vocal-tune-engine, C ABI version 19).
+"""ctypes binding of ta_tune.dll (vocal-tune-engine, C ABI version 20).
 
 The DLL holds every tune engine, the low-latency WASAPI monitor and the backing-track
 capture. AutoTune tunes one stream (live fallback or a saved take); NativeMonitor runs the
@@ -17,15 +17,23 @@ from pathlib import Path
 OFF, ON, MAX = 0, 1, 2
 # Versions: VER1 = the original hard tune (engine 0); VER2 = gentle Classic tune (engine 1);
 # VER3 = mode3, a mixed vocal chain (cleanup -> Classic tune -> mixing -> reverb/delay ->
-# limiter, engine 2) whose ON/MAX presets are fixed inside the DLL.
+# limiter, engine 2) whose ON/MAX presets are fixed inside the DLL. Only mode3 itself at MAX
+# (VER3 에코) has the delay: since v20 the mix after the other engines has none.
+# VER8 STAGE (engine 6, v20): Grip's note logic held tighter; with the mix the DLL uses the
+# chain's STAGE preset (its tone and a small long room) instead of ON/MAX. Without a key, VER5
+# GRIP, VER8 STAGE and VER9 CLEAN use the key found in the singing (v20); VER7 GLIDE is chromatic.
 VER1, VER2, VER3 = 1, 2, 3
-GRIP, GLIDE, CLEAN = 5, 7, 9
-ENGINES = {VER1: 0, VER2: 1, VER3: 2, GRIP: 3, GLIDE: 4, CLEAN: 5}
+GRIP, GLIDE, STAGE, CLEAN = 5, 7, 8, 9
+ENGINES = {VER1: 0, VER2: 1, VER3: 2, GRIP: 3, GLIDE: 4, CLEAN: 5, STAGE: 6}
+# VER2 ON is the public 자연 preset: a 30 ms retune (measured correction time constant about
+# 30 ms), Humanize 30 so held vibrato passes (about 98% of its depth, never more), vibrato
+# ignored when choosing the note, and no Flex (Flex 30 left notes sung 35 cents or more off
+# entirely uncorrected). Chromatic until a key is chosen: Classic does not look for one.
 PRESETS = {
-    (VER2, ON): dict(retune_ms=35.0, humanize=30.0, flex=30.0, hysteresis_cents=12.0, eps=0.10, ignore_vibrato=1),
+    (VER2, ON): dict(retune_ms=30.0, humanize=30.0, flex=0.0, hysteresis_cents=12.0, eps=0.10, ignore_vibrato=1),
     (VER2, MAX): dict(retune_ms=20.0, humanize=20.0, flex=20.0, hysteresis_cents=12.0, eps=0.10, ignore_vibrato=1),
 }
-DLL_VERSION = 19
+DLL_VERSION = 20
 
 
 _lib = None  # the loaded DLL, once
@@ -94,7 +102,7 @@ def _bind(lib) -> None:
 
 
 def mix_level(level: int, mix: bool) -> int:
-    """The DLL's mix level: the tune level's preset (MAX adds the delay), ON without tuning."""
+    """The DLL's mix level: the tune level's preset (no delay since v20), ON without tuning."""
     return (level or ON) if mix else 0
 
 

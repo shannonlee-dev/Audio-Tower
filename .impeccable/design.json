@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T11:23:14+00:00",
+  "generatedAt": "2026-12-20T00:43:28+00:00",
   "title": "Design System: Audio Tower",
   "extensions": {
     "colorMeta": {
@@ -377,7 +377,7 @@
       },
       "ring-figure": {
         "displayName": "Ring Figure",
-        "purpose": "The 220px record ring's timer or reading, tabular."
+        "purpose": "The 220px record ring's timer or reading, tabular; on 키 찾기 the found key's tonic, 장조 or 단조 in the unit's 15px place."
       }
     },
     "shadows": [
@@ -439,20 +439,34 @@
         "purpose": "An alert sheet fading in as it settles under the toolbar."
       },
       {
+        "name": "scene-marks",
+        "value": "600ms held, then 1400ms cubic ease-out fade",
+        "purpose": "After a scene's load, or a view opened from an F1 이럴 때 row: a tint behind each card, 듣는 장치 row or summary part it names or changed (the line's colour at 12%, white 8% for a line turned off), while the connectors draw in and drain together."
+      },
+      {
         "name": "ease-out",
         "value": "cubic-bezier(0.33, 1, 0.68, 1)",
         "purpose": "1-(1-k)^3: every timed motion; no bounce."
       },
       {
+        "name": "hush",
+        "value": "220ms dim / 360ms return / 150ms pointer, to 40% opacity",
+        "purpose": "What waits on a missing device (downstream cards, their off connectors, summary parts) dims into the ground; pointed at or focused it reads at full."
+      },
+      {
         "name": "reduced-motion",
         "value": "instant",
-        "purpose": "With Windows animation effects off every change is set at once."
+        "purpose": "With Windows animation effects off every change is set at once; a scene's marks hold steady for 2 seconds and go at once."
       }
     ],
     "breakpoints": [
       {
         "name": "sidebar-fold",
-        "value": "1440px window width (below: 60px glyph rail, status in toolbar)"
+        "value": "1440px window width (below: 60px rail of 56px rows, each view's glyph over its name on two lines; status in toolbar)"
+      },
+      {
+        "name": "map-short",
+        "value": "about 940px window height (a 소리 길 page under 887px: the board closes up to 36px and 24px row gaps, 다른 앱 three slots, 듣는 장치 188px with 장치 추가… in its header, the summary band one 36px line, each part's listener label in a fixed 100px slot)"
       },
       {
         "name": "record-key-caption",
@@ -529,8 +543,8 @@
       "name": "Sidebar",
       "kind": "nav",
       "refersTo": "sidebar",
-      "description": "Source list: 보기 rows with line glyphs, grey rounded plate on the current view, 상태 footer.",
-      "html": "<nav class=\"ds-side\"><div class=\"ds-sec\">보기</div><a class=\"on\">소리 길</a><a>앱별 믹서</a><a>녹화 소리</a><a>녹음실</a></nav>",
+      "description": "Source list: 보기 rows (five views, Ctrl+1 to Ctrl+5) with line glyphs, grey rounded plate on the current view, 상태 footer whose ring is also the taskbar button's badge on Windows; folded, each row is its glyph over its name.",
+      "html": "<nav class=\"ds-side\"><div class=\"ds-sec\">보기</div><a class=\"on\">소리 길</a><a>앱별 믹서</a><a>녹화 소리</a><a>녹음실</a><a>키 찾기</a></nav>",
       "css": ".ds-side { font-family: Pretendard, 'Malgun Gothic', sans-serif; width:220px; background:#252527; border-right:1px solid #38383a; padding:12px 10px; box-sizing:border-box; } .ds-sec { font-size:11px; font-weight:600; color:#98989d; padding:0 10px 6px; } .ds-side a { display:flex; align-items:center; height:30px; padding:0 10px; border-radius:6px; color:#f5f5f7; font-size:13px; cursor:pointer; transition:background 100ms; } .ds-side a.on { background:#39393c; color:#fff; font-weight:600; transition:background 150ms; } .ds-side a:focus-visible { outline: 3px solid rgba(10,132,255,0.55); outline-offset: 0; }"
     },
     {
@@ -540,11 +554,27 @@
       "description": "Running paths solid in their role colour (2.5px round caps); off paths grey dashed (1.5px, 3/3).",
       "html": "<div class=\"ds-key\"><span><i style=\"background:#30d158\"></i>내 목소리</span><span><i style=\"background:#0a84ff\"></i>앱 소리</span><span><i style=\"background:#ff9f0a\"></i>가상 마이크로 가는 소리</span><span><i style=\"background:#bf5af2\"></i>최종 입력 듣기</span><span><i class=\"off\"></i>꺼진 길</span></div>",
       "css": ".ds-key { font-family: Pretendard, 'Malgun Gothic', sans-serif; display:flex; gap:26px; font-size:11px; color:#98989d; background:#1c1c1e; padding:10px; } .ds-key span { display:flex; align-items:center; gap:8px; } .ds-key i { width:20px; height:2.5px; border-radius:2px; } .ds-key i.off { height:0; border-top:1.5px dashed #6e6e73; }"
+    },
+    {
+      "name": "Play State",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Whether an app plays, one form on 소리 길's 다른 앱 rows and 앱별 믹서's state column: a 14px ring (whole in apps blue while it plays, a grey dot otherwise) and 12px words right-aligned in the widest word's width. 재생 중 in apps blue lifted toward white; 대기, 음소거, 앱 종료됨 secondary; 증폭 중 yellow, 오류 red.",
+      "html": "<div class=\"ds-play\"><span><i class=\"on\"></i><b class=\"on\">재생 중</b></span><span><i></i><b>대기</b></span><span><i></i><b>음소거</b></span></div>",
+      "css": ".ds-play { font-family: Pretendard, 'Malgun Gothic', sans-serif; display:flex; gap:24px; background:#2c2c2e; padding:12px 14px; border-radius:10px; font-size:12px; } .ds-play span { display:flex; align-items:center; gap:8px; } .ds-play i { width:6px; height:6px; margin:4px; border-radius:50%; background:#48484a; } .ds-play i.on { width:8px; height:8px; margin:0; border:3px solid #0a84ff; background:none; } .ds-play b { font-weight:400; width:44px; text-align:right; color:#98989d; } .ds-play b.on { color:#5eabff; }"
+    },
+    {
+      "name": "Scene Menu",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "The 장면 pull-down: the take-back line or the drift header, then the four slots (two-line rows: name, Ctrl+Shift key, what choosing it would change now, risky changes in yellow; an empty slot as a disabled 비어 있음 line), scenes with no number after them, then save, overwrite, rename, delete and 단축키 바꾸기…. 삭제 and 덮어쓰기 run at once, and a recall from the keyboard (Ctrl+Shift+1 to 4) that changed anything says so, each with 되돌리기 beside the notice for 10 seconds (after a keyboard recall the keyboard is moved onto it: Space or Enter takes the recall back). The 장면 button shows the current scene's key quietly at its right (11px medium secondary, Ctrl+Shift+2) in a slot kept at the widest key's width, empty for a scene with no number.",
+      "html": "<div class=\"ds-menu\"><div class=\"r\"><span>‘게임’ 불러오기 전으로 되돌리기</span></div><hr><div class=\"r two\"><span>게임</span><em>Ctrl+Shift+1</em><small>지금과 같음</small></div><div class=\"r off\"><span>비어 있음</span><em>Ctrl+Shift+2</em></div><div class=\"r two\"><span>방송</span><em>Ctrl+Shift+3</em><small><u>Discord로 가는 목소리 꺼짐</u>, Chrome 공유 켜짐</small></div><hr><div class=\"r\"><span>현재 상태를 장면으로 저장…</span></div></div>",
+      "css": ".ds-menu { font-family: Pretendard, 'Malgun Gothic', sans-serif; width:340px; background:#2c2c2e; border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:5px; color:#f5f5f7; font-size:13px; } .ds-menu .r { display:grid; grid-template-columns:1fr auto; padding:4px 17px 4px 27px; } .ds-menu .r em { font-style:normal; } .ds-menu .r small { grid-column:1 / 3; font-size:11px; color:#98989d; } .ds-menu .r small u { text-decoration:none; color:#ffd60a; } .ds-menu .r.off { color:#636366; } .ds-menu hr { border:0; border-top:1px solid #38383a; margin:4px 0; }"
     }
   ],
   "narrative": {
     "northStar": "The Activity Ring Meter",
-    "overview": "**Creative North Star: \"The Activity Ring Meter\"**\n\nAudio Tower is a macOS-native dark app. Every sound is a rounded card carrying an Activity-style level ring, and the 소리 길 view draws the PC's sound as smooth connectors between those cards around one centre axis: where a sound starts on the left (소리 나는 곳), what it passes through in the middle (거치는 곳), where it is heard on the right (들리는 곳). The owner glances at it beside a full-screen game in a dark room, so the window is calm grey Mac chrome and colour is spent only on sound that is actually running.\n\nThe window is the grey ladder of a Mac dark appearance: window ground, a slightly lighter source-list sidebar, cards one step up with a 1px edge, controls one step above that. Apple's system colours carry fixed roles everywhere (rings, connectors, switches, code badges, tags), so one hue means one kind of sound on every view. Controls are the standard Mac set only: green switches, popup buttons with up-down chevrons, segmented controls, bordered push buttons. 앱별 믹서 and 녹화 소리 read as Settings-style grouped lists; 녹음실 centres a 220px ring as the record control. The system refuses the category default of vertical channel strips with a neon accent.\n\nMotion is Apple-quiet: rings ease to the live level quick up and slow down, a connector draws along its curve when its path turns on, sheets fade and settle a few pixels. Nothing bounces, nothing overshoots, and with the system's animation effects off every change is simply there.",
+    "overview": "**Creative North Star: \"The Activity Ring Meter\"**\n\nAudio Tower is a macOS-native dark app. Every sound is a rounded card carrying an Activity-style level ring, and the 소리 길 view draws the PC's sound as smooth connectors between those cards around one centre axis: where a sound starts on the left (소리 나는 곳), what it passes through in the middle (거치는 곳), where it is heard on the right (들리는 곳). The owner glances at it beside a full-screen game in a dark room, so the window is calm grey Mac chrome and colour is spent only on sound that is actually running.\n\nApple's system colours carry fixed roles on every view (rings, connectors, switches, code badges, tags). 앱별 믹서 and 녹화 소리 read as Settings-style grouped lists; 녹음실 centres a 220px ring as the record control, and 키 찾기 sets the same ring as its answer. Motion is Apple-quiet: nothing bounces or overshoots, and with the system's animation effects off every change is simply there. The system refuses the category default of vertical channel strips with a neon accent.",
     "keyCharacteristics": [
       "macOS dark grey ladder (window, sidebar, card, control) with 1px edges; no Mica, no translucency.",
       "Fixed Apple system-colour roles: voice green, apps blue, virtual mic orange, final listen purple, red for recording and destruction only, yellow for needs-attention.",
@@ -566,7 +596,7 @@
       },
       {
         "name": "The Grey Is Off Rule",
-        "body": "A path that is off is a thin grey dashed connector (track, 1.5px, 3px dash / 3px gap; idle-ring on hover); a running path is solid in its role colour (2.5px, round caps; 3.5px hovered). Shape and words travel with colour: the off path also says so (공유 꺼짐, 꺼진 길).",
+        "body": "A path that is off is a thin grey dashed connector (track, 1.5px, 3px dash / 3px gap; idle-ring at 2px on hover); a running path is solid in its role colour (2.5px, round caps; 4px hovered). Shape and words travel with colour: the off path also says so (공유 꺼짐, 꺼진 길).",
         "section": "colors"
       },
       {
@@ -581,7 +611,7 @@
       },
       {
         "name": "The Nothing Moves Rule",
-        "body": "A state change never moves or resizes layout: tags are one fixed size (76 by 22), switches and push buttons keep their box when focused (the focus border takes the padding's place), the board, summary band and chip area have fixed heights, and long words are cut with the whole sentence as the tooltip.",
+        "body": "A state change never moves or resizes layout: tags are one fixed size (76 by 22), a play state's words keep the width of its widest word so its ring stays put, switches and push buttons keep their box when focused (the focus border takes the padding's place), the board, its list cards' row slots and the summary band have fixed heights, a mark is a tint behind what is already there, and long words are cut with the whole sentence as the tooltip.",
         "section": "layout"
       },
       {
@@ -591,7 +621,7 @@
       },
       {
         "name": "The Three Rings Rule",
-        "body": "A ring is 14, 44 or 220px, never another size (the widget refuses other sizes). Every ring reads the same dB scale: -60 dBFS and below is empty, 0 dBFS is full, linear in dB between; no reading draws nothing.",
+        "body": "A ring is 14, 44 or 220px, never another size (the widget refuses other sizes); the taskbar badge is the 14px ring as a Windows icon, scaled only with the display (16px at 100%), not a fourth size. Every level ring reads the same dB scale: -60 dBFS and below is empty, 0 dBFS is full, linear in dB between; no reading draws nothing. One ring is not a level: 키 찾기's answer ring holds how settled the key is, 0 to whole, on the same arc.",
         "section": "shapes"
       }
     ],
@@ -603,7 +633,7 @@
       "**Do** use standard Mac controls only: green switches, popup buttons with up-down chevrons, segmented controls with a grey raised selection, bordered push buttons.",
       "**Do** order sheet buttons as macOS does: default rightmost, every label an action verb.",
       "**Do** set changing numbers in Pretendard with tabular figures, on the 20 / 13 / 11 ramp.",
-      "**Do** keep motion to the recorded timings (ring τ25ms up / τ110ms down, sweep 350ms, connector 360ms in / 220ms out, switch 150ms, sidebar plate 150 / 100ms, sheet 160ms with 8px settle), all instant when the system turns animation off.",
+      "**Do** keep motion to the Motion table's timings, all instant when the system turns animation off.",
       "**Do** write Korean copy in the 하세요 form, as complete status sentences, choosing 을/를 (and 이/가) by the last syllable's 받침.",
       "**Do** paint the Windows title bar in the window ground with immersive dark mode."
     ],

@@ -33,13 +33,19 @@ def _detail(detail):
 
 
 class _MessageBox:
-    def showinfo(self, title, message, parent=None, detail="", rows=(), **_):
-        """rows: groups of (key, action) laid out as an aligned grid above the message."""
+    def showinfo(self, title, message, parent=None, detail="", rows=(), guides=(), about=(), **_):
+        """rows: groups of (key, action) laid out as an aligned grid above the message.
+        guides: (situation, what to check, view, action) rows that open a view (Qt); about:
+        (word, meaning) rows beside them."""
         if _qt(parent):
             from ..qtui.dialogs import notice
-            return notice(parent, title, message, "info", rows=rows, **_detail(detail))
+            return notice(parent, title, message, "info", rows=rows, guides=guides, about=about,
+                          **_detail(detail))
+        rows = ([[(f"{situation}", f"{place}: {check}") for situation, check, place, _ in guides]]
+                if guides else []) + ([list(about)] if about else []) + list(rows)
         if rows:
-            message = "\n\n".join(["\n".join(f"{key}  {action}" for key, action in group)
+            message = "\n\n".join(["\n".join([*([group.title] if getattr(group, "title", "") else []),
+                                               *(f"{key}  {action}" for key, action in group)])
                                     for group in rows] + [message])
         return _tk("messagebox").showinfo(title, message, parent=parent, **_detail(detail))
 
@@ -49,21 +55,27 @@ class _MessageBox:
             return notice(parent, title, message, "warning", **_detail(detail))
         return _tk("messagebox").showwarning(title, message, parent=parent, **_detail(detail))
 
-    def showerror(self, title, message, parent=None, detail="", **_):
+    def showerror(self, title, message, parent=None, detail="", action=None, **_):
+        """action: (label, callback), offered beside 확인 under Qt (출력 장치 고르기)."""
         if _qt(parent):
             from ..qtui.dialogs import notice
-            return notice(parent, title, message, "error", **_detail(detail))
+            more = {"action": action} if action else {}
+            return notice(parent, title, message, "error", **more, **_detail(detail))
         return _tk("messagebox").showerror(title, message, parent=parent, **_detail(detail))
 
     def askyesno(self, title, message, parent=None, icon="question", default="yes", yes="예",
-                 no="아니요", **_):
+                 no="아니요", rows=(), **_):
         """icon "warning" and default "no" (Tk's names) for a question that deletes: the
         Qt sheet then shows the yellow triangle and makes the no answer its default. yes and
-        no label the answers by their action (휴지통으로 보내기, 취소); True means yes."""
+        no label the answers by their action (휴지통으로 보내기, 취소); True means yes. rows:
+        as showinfo's, what the answer changes."""
         if _qt(parent):
             from ..qtui.dialogs import ask
             return ask(parent, title, message, cancel=False, kind=icon, default=default,
-                       yes=yes, no=no)
+                       yes=yes, no=no, rows=rows)
+        if rows:
+            message = "\n\n".join(["\n".join(f"{key}  {action}" for key, action in group)
+                                    for group in rows] + [message])
         return _tk("messagebox").askyesno(title, message, parent=parent)
 
     def askyesnocancel(self, title, message, parent=None, icon="question", default="yes", **_):

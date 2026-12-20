@@ -39,6 +39,29 @@ class DirectMonitorTests(unittest.TestCase):
             Console._render_map(desk, snapshot, [])
             self.assertEqual(desk.host.targets, (None, None))
 
+    def test_hub_card_says_no_device_once_in_its_popup(self):
+        """No output device: the 앱 소리 출력 popup reads 출력 장치 없음 and the card's sentence
+        stays empty (the warning line above the board says what to connect)."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from audio_tower.qtui.console import HUB_NO_LIST, HUB_SENTENCE, Console
+
+        def update(rows):
+            desk = MagicMock(output_titles={})
+            desk.default_output.__getitem__.return_value = []
+            desk.default_output.get.return_value = ""
+            desk.hub_note.text.return_value = "?"
+            desk.default_choices = lambda rows: Console.default_choices(desk, rows)
+            Console.update_default(desk, rows)
+            return (desk.default_output.set_empty.call_args.args[0],
+                    desk.hub_note.setText.call_args.args[0])
+
+        mic = SimpleNamespace(name="Microphone", capture=True, default=True)
+        self.assertEqual(update([mic]), ("출력 장치 없음", ""))
+        self.assertEqual(update([]), ("목록을 읽지 못함", HUB_NO_LIST))
+        phones = SimpleNamespace(name="Phones", capture=False, default=True, title="Phones")
+        self.assertEqual(update([mic, phones])[1], HUB_SENTENCE)
+
     def test_warning_line_says_the_lead_cause_once_in_yellow(self):
         """The cause the system reports first is the page's one warning line, yellow whether
         it is a device to connect or an error; guidance stays secondary."""
@@ -93,8 +116,8 @@ class DirectMonitorTests(unittest.TestCase):
         self.assertEqual(desk.virtual.show_state.call_args.kwargs["why"], NO_CABLE)
         self.assertFalse(desk.share.show_state.call_args.args[1])  # cannot be pressed
         # The cards' words: the virtual mic says VB-CABLE is missing in its title; its
-        # listeners line keeps only the first short sentence of the cause.
-        self.assertTrue(NO_CABLE.split(". ")[0].startswith("VB-CABLE"))
+        # listeners line keeps only the way out, the cause's second sentence.
+        self.assertTrue(NO_CABLE.split(". ", 1)[1].startswith("설치 안내"))
 
     def test_card_short_state_keeps_its_cause_and_an_idle_reading_is_empty(self):
         """A card's short state carries the full cause as its tooltip, and a level readout
@@ -358,3 +381,179 @@ class HostPollingTests(unittest.TestCase):
             change()
             self.assertTrue(host.wake.is_set())
         self.assertLess(host.interval, .3)
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 required")
+class CableComesBackTests(unittest.TestCase):
+    """VB-CABLE installed while the app runs: found once Windows lists it, without a restart."""
+
+    def desk(self):
+        from types import SimpleNamespace
+
+        desk = Mock(cable=None, cable_tried=None, cable_wait="", cable_back=False)
+        desk.app.native_audio = True
+        desk.endpoints.items = {
+            "out": SimpleNamespace(name="CABLE Output(VB-Audio Virtual Cable)", capture=True),
+            "in": SimpleNamespace(name="CABLE Input(VB-Audio Virtual Cable)", capture=False),
+        }
+        return desk
+
+    def test_found_when_windows_lists_it_and_nothing_is_open(self):
+        from audio_tower.qtui.console import Console
+
+        desk = self.desk()
+        desk.audio_wait.return_value = ""
+        desk.services.reload_audio.return_value = True
+        desk.scan.side_effect = lambda: setattr(desk, "cable", 7)
+        self.assertTrue(Console.find_cable(desk))
+        desk.services.reload_audio.assert_called_once_with(desk.app.audio)
+        desk.app.refresh_devices.assert_called_once()
+        self.assertTrue(desk.cable_back)
+        self.assertFalse(Console.find_cable(desk))  # found: nothing more to do
+        self.assertEqual(desk.services.reload_audio.call_count, 1)
+
+    def test_waits_for_open_streams_and_says_what_it_waits_for(self):
+        from audio_tower.qtui.console import Console
+
+        desk = self.desk()
+        desk.audio_wait.return_value = "마이크를 끄면"
+        desk.cable_line = lambda: Console.cable_line(desk)
+        self.assertFalse(Console.find_cable(desk))
+        desk.services.reload_audio.assert_not_called()
+        self.assertEqual(Console.cable_line(desk), "마이크를 끄면 VB-CABLE을 불러옵니다.")
+        self.assertEqual(Console.cable_sentence(desk), "VB-CABLE이 설치되었습니다. 마이크를 끄면 불러옵니다.")
+        # What it waits for, from the app's own state.
+        desk.app.state, desk.app.monitor_on = "recording", False
+        self.assertEqual(Console.audio_wait(desk), "녹음이 끝나면")
+        desk.app.state, desk.app.monitor_on = "idle", True
+        self.assertEqual(Console.audio_wait(desk), "마이크를 끄면")
+        desk.app.monitor_on = desk.preview.active = desk.stereo.active = False
+        desk.view.library.mixer.player.playing = True
+        self.assertEqual(Console.audio_wait(desk), "믹스 재생을 멈추면")
+        desk.view.library.mixer = None
+        self.assertEqual(Console.audio_wait(desk), "")
+
+    def test_read_and_still_missing_asks_for_a_windows_restart_once(self):
+        from audio_tower.qtui.console import CABLE_RESTART, Console
+        from audio_tower.ui.routing import NO_CABLE
+
+        desk = self.desk()
+        # The status line under the card's own name: the state, then NO_CABLE's way out.
+        self.assertEqual(Console.cable_line(desk), "VB-CABLE 없음. 설치하면 앱이 알아서 찾습니다.")
+        self.assertTrue(NO_CABLE.endswith("앱이 알아서 찾습니다."))
+        self.assertNotIn("다시 여세요", NO_CABLE)  # no restart of the app any more
+        desk.audio_wait.return_value = ""
+        desk.services.reload_audio.return_value = True
+        self.assertFalse(Console.find_cable(desk))  # the list read again: still not in it
+        self.assertEqual(Console.cable_line(desk), CABLE_RESTART)
+        self.assertFalse(Console.find_cable(desk))  # the same cable: not read again by itself
+        self.assertEqual(desk.services.reload_audio.call_count, 1)
+        Console.find_cable(desk, again=True)  # F5: once more
+        self.assertEqual(desk.services.reload_audio.call_count, 2)
+        desk.endpoints.items = {}  # gone from Windows: back to the way out
+        Console.find_cable(desk)
+        self.assertEqual(Console.cable_line(desk), "VB-CABLE 없음. 설치하면 앱이 알아서 찾습니다.")
+
+    def test_back_in_place_with_a_notice_and_a_mark(self):
+        from audio_tower.qtui.console import CABLE_FOUND, Console
+
+        desk = self.desk()
+        desk.cable_back = True
+        desk.on_page.return_value = True
+        Console.cable_found(desk)
+        desk.say.assert_called_once_with(CABLE_FOUND, tone="quiet")
+        desk.marks.play.assert_called_once_with({(desk.virtual_card, None): None})
+        self.assertFalse(desk.cable_back)
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 required")
+class FeedbackRiskTests(unittest.TestCase):
+    """My voice on a device Windows reports as speakers: the row says so before it is on."""
+
+    def test_only_speakers_carry_the_risk(self):
+        from types import SimpleNamespace
+
+        from audio_tower.core.routes import Output
+        from audio_tower.qtui.console import Console
+        from audio_tower.ui.routing import FEEDBACK, FEEDBACK_WHY
+
+        desk = Mock()
+        row = Mock()
+        desk.output_card.rows = [row]
+        switch = Mock()
+        switch.isEnabled.return_value, switch.isChecked.return_value = True, False
+        switch.accessibleDescription.return_value = ""
+        for listener, risky in (("스피커", True), ("모니터", False), ("이어폰", False), ("출력", False)):
+            with self.subTest(listener=listener):
+                desk.diagram.lanes = ["스피커(Realtek(R) Audio)"]
+                snapshot = SimpleNamespace(devices={"스피커(Realtek(R) Audio)": Output(
+                    "스피커(Realtek(R) Audio)", "Realtek(R) Audio", listener)})
+                Console._feedback(desk, 0, switch, snapshot)
+                row.show_risk.assert_called_with(FEEDBACK if risky else "",
+                                                 FEEDBACK_WHY if risky else "")
+        switch.setAccessibleDescription.assert_called_once_with(FEEDBACK_WHY)
+
+    def test_the_row_says_it_in_yellow_only_while_its_switch_is_about_to_be_pressed(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication, QPushButton
+
+        from audio_tower.qtui import kit, theme
+        from audio_tower.qtui.paths import OutputCard, OutputRow
+        from audio_tower.ui.routing import FEEDBACK
+
+        qt = QApplication.instance() or QApplication([])
+        theme.apply(qt)
+        switch = kit.Switch("")
+        row = OutputRow(switch, QPushButton("100%"))
+        card = OutputCard([row, OutputRow(kit.Switch(""), QPushButton("100%"))], kit.Combo())
+        self.addCleanup(card.deleteLater)
+        row.show_device("Realtek(R) Audio (스피커)", "앱 소리, 재생 중", theme.CHROME, None, True)
+        row.show_risk(FEEDBACK, "why")
+        self.assertEqual(row.caption.full(), "앱 소리, 재생 중")  # nothing pointed at it yet
+        QApplication.sendEvent(switch, QEvent(QEvent.Type.Enter))
+        self.assertTrue(row.warning())
+        self.assertEqual(row.caption.full(), FEEDBACK)
+        self.assertEqual(row.caption.property("tone"), "amber")
+        QApplication.sendEvent(switch, QEvent(QEvent.Type.Leave))
+        self.assertEqual(row.caption.full(), "앱 소리, 재생 중")
+        # Its connector pointed at on the board does the same; on, there is nothing to warn of.
+        card.light_rows({0: None})
+        self.assertEqual(row.caption.full(), FEEDBACK)
+        switch.setChecked(True)
+        row.show_risk(FEEDBACK, "why")
+        self.assertFalse(row.warning())
+        self.assertEqual(row.caption.full(), "앱 소리, 재생 중")
+        card.light_rows({})
+        self.assertFalse(row.by_line)
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "PySide6 required")
+class AnnouncementTests(unittest.TestCase):
+    def test_notices_and_status_sentences_reach_a_screen_reader(self):
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QApplication
+
+        from audio_tower.qtui import kit, theme
+        from audio_tower.qtui.shell import Sidebar, Toolbar
+
+        qt = QApplication.instance() or QApplication([])
+        theme.apply(qt)
+        said = []
+        with patch.object(kit, "_send", side_effect=lambda widget, text: said.append(text)):
+            bar = Toolbar()
+            self.addCleanup(bar.deleteLater)
+            bar.say("JBL Tour Pro 3 빼고 불러왔습니다.", "amber")
+            bar.say("")
+            self.assertEqual(said, ["JBL Tour Pro 3 빼고 불러왔습니다."])
+            side = Sidebar((("map", "소리 길", "show_map"),), Mock())
+            self.addCleanup(side.deleteLater)
+            side.show_status("마이크와 공유 꺼짐", "quiet")  # what shows as the window opens
+            side.show_status("듣는 중\n녹음 중 00:01", "virtual")
+            side.show_status("듣는 중\n녹음 중 00:02", "virtual")  # the second line: not read
+            self.assertEqual(said, ["JBL Tour Pro 3 빼고 불러왔습니다."])
+            side.reader.timer.timeout.emit()
+            self.assertEqual(said[-1], "듣는 중")
+            side.show_status("출력 경로 확인 필요", "quiet")
+            side.show_status("듣는 중", "virtual")  # back before it held: nothing new to say
+            self.assertFalse(side.reader.timer.isActive())

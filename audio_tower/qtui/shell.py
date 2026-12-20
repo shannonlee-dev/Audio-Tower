@@ -8,15 +8,31 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QVBoxLayout,
+    QWidget,
+)
 
+from ..core.scenes import SHORTCUTS, shortcut
+from ..ui.routing import obj, subject
 from . import theme
 from .app_mixer import Elided
 from .kit import (
+    Announcer,
     Motion,
     Ring,
+    announce,
     ease_out,
     focus_ring,
     key_focus,
@@ -25,7 +41,7 @@ from .kit import (
     section,
     separator,
 )
-from .theme import QUIET, SELECTED, TEXT, WHITE, polish
+from .theme import AMBER, LINE, QUIET, SELECTED, TEXT, WHITE, polish
 
 ROW_HEIGHT = 30
 GLYPH = 16
@@ -34,6 +50,11 @@ GLYPH = 16
 # 1280 px window leaves beside a rail, not beside the full sidebar.
 FOLD_BELOW = 1440
 COMPACT = 60
+# Folded, a rail row is its glyph over the view's own name, the page title's words (on two
+# lines where it is too wide for the rail), so the rail is never a row of bare icons to recall.
+# Every rail row keeps room for two lines, so the glyphs sit on one even step.
+RAIL_ROW = 56
+RAIL_TOP = 6  # the glyph's top in a rail row
 
 
 # --- sidebar glyphs: one 1.5 px line weight, drawn on a 16 px grid --------------------------
@@ -69,6 +90,22 @@ def _glyph_path(p: QPainter, key: str, color: QColor) -> None:
         p.drawPath(arc)
         p.drawLine(QPointF(8, 11.6), QPointF(8, 14.4))
         p.drawLine(QPointF(5.6, 14.4), QPointF(10.4, 14.4))
+    elif key == "keyfind":
+        # 키 찾기: a note under a magnifier's lens, its handle down to the right.
+        p.drawEllipse(QPointF(6.6, 6.6), 5.0, 5.0)
+        p.drawLine(QPointF(10.2, 10.2), QPointF(14.2, 14.2))
+        p.drawLine(QPointF(7.6, 3.6), QPointF(7.6, 8.4))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawEllipse(QPointF(6.2, 8.6), 1.6, 1.25)
+    elif key == "scene":
+        # 장면: a saved setup, one card in front of another.
+        p.drawRoundedRect(QRectF(1.75, 5.25, 10.5, 9), 2, 2)
+        back = QPainterPath(QPointF(4.25, 2.75))
+        back.lineTo(QPointF(12.25, 2.75))
+        back.quadTo(QPointF(14.25, 2.75), QPointF(14.25, 4.75))
+        back.lineTo(QPointF(14.25, 11.75))
+        p.drawPath(back)
 
 
 class Glyph(QWidget):
@@ -116,6 +153,10 @@ class SideItem(QPushButton):
     def set_compact(self, compact: bool) -> None:
         if compact != self.compact:
             self.compact = compact
+            # The stylesheet keeps the row's height (theme: SideItem[compact]), so a re-polish
+            # (the focus ring's keyfocus) never shrinks a rail row back to a sidebar row's.
+            polish(self, compact=compact)
+            self.setFixedHeight(RAIL_ROW if compact else ROW_HEIGHT)
             self.update()
 
     def set_on(self, on: bool) -> None:
@@ -177,10 +218,21 @@ class SideItem(QPushButton):
             focus_ring(p, rect, theme.CONTROL_RADIUS)
         p.save()
         left = (self.width() - GLYPH) / 2 if self.compact else 10
-        p.translate(left, (self.height() - GLYPH) / 2)
+        p.translate(left, RAIL_TOP if self.compact else (self.height() - GLYPH) / 2)
         _glyph_path(p, self.key, QColor(WHITE if on else QUIET))
         p.restore()
         if self.compact:
+            # The name sits in a fixed two-line slot under the glyph, centred in it, so a
+            # one-line name (소리 길) and a wrapped one (앱별 / 믹서) share one middle: no
+            # row ends in an empty line under its words.
+            font = theme.font(11, "medium")
+            slot = 2 * QFontMetrics(font).lineSpacing()
+            top = RAIL_TOP + GLYPH + 3
+            p.setPen(QColor(WHITE if on else TEXT))
+            p.setFont(font)
+            p.drawText(QRectF(rect.left() + 2, top, rect.width() - 4, slot),
+                       int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+                           | Qt.TextFlag.TextWordWrap), self.text())
             p.end()
             return
         p.setPen(QColor(WHITE if on else TEXT))
@@ -237,6 +289,9 @@ class Sidebar(QWidget):
         self.status.setAccessibleName("상태")
         self.status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         lines.addWidget(self.status)
+        # A new sentence is read out once it holds (the toolbar's copy of it, shown while
+        # this footer is folded, stays silent: one voice for one status).
+        self.reader = Announcer(self.status)
         self.more = Elided(tone="quiet", size=12)
         small = QFontMetrics(theme.font(12)).lineSpacing() + 2
         self.more.setFixedHeight(small)
@@ -270,6 +325,7 @@ class Sidebar(QWidget):
         first, _, more = text.partition("\n")
         if self.status.text() != first:
             self.status.setText(first)
+        self.reader.say(first)
         polish_tone = {"red": "red"}.get(tone) or ""
         if (self.status.property("tone") or "") != polish_tone:
             polish(self.status, tone=polish_tone)
@@ -292,7 +348,7 @@ class HelpButton(QPushButton):
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName("단축키")
+        self.setAccessibleName("도움말과 단축키")
         self.setToolTip(tip)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.clicked.connect(lambda: action())
@@ -340,6 +396,12 @@ class Toolbar(QWidget):
         line.addWidget(self.words, 1)
         self.status.hide()
         self.row.addWidget(self.status, 1)
+        # A short notice beside the controls (a scene that could not be applied in full),
+        # right-aligned next to the 장면 button; empty, it keeps its room, so nothing moves.
+        self.note = Elided(tone="quiet", size=13)
+        self.note.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.note.setAccessibleName("알림")
+        self.row.addWidget(self.note, 1)
         self.row.addStretch(0)
 
     def set_title(self, text: str) -> None:
@@ -360,6 +422,541 @@ class Toolbar(QWidget):
         if gap:
             self.row.addSpacing(gap)
         self.row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def say(self, text: str, tone: str = "quiet") -> None:
+        """The notice beside the controls: one sentence, yellow (amber) when something needs
+        the owner's attention; "" clears it."""
+        self.note.configure(text=text, tone=tone)
+        self.note.setAccessibleDescription(text)
+        announce(self.note, text)  # a load, a refusal, a deletion: said once, as it appears
+
+
+class SceneButton(QPushButton):
+    """The toolbar's 장면 pull-down: a popup button's box with an up-down chevron at the
+    right, the 장면 glyph and what the app is in: 장면 with none recalled, the scene's name
+    while the app is still in it, "NAME에서 바뀜" in secondary text once something was
+    changed by hand (its tooltip names each change: 장면은 X, 지금 Y), and "NAME, 일부 빠짐"
+    (the name in label colour, 일부 빠짐 in yellow) while the app is as a recall left it that
+    had to leave out a device not connected; the tooltip names the device. A device that
+    comes back finishes the scene by itself (the console's finish), so the tooltip says it is
+    back only while that waits (a take running) or was given up (changed by hand since).
+    The scene's Ctrl+Shift key sits quietly at the right, before the chevron, in a slot of
+    its own (KEY_SLOT, the widest key), so the number is learned by seeing it; a scene with
+    no number leaves the slot empty. It keeps one width whatever it says (WIDTH and the key's
+    slot): a long name loses its end (the words after it stay), and the whole is the tooltip.
+    A click opens the menu (action)."""
+
+    WIDTH = 184  # the glyph, the words and the chevron; the key's slot comes on top
+    KEY_SLOT = "Ctrl+Shift+4"  # the widest key: its slot keeps this width, shown or not
+    KEY_GAP = 10  # between the words' room and the key
+    CHANGED = "에서 바뀜"
+    PARTIAL = ", 일부 빠짐"
+
+    def __init__(self, action):
+        super().__init__("")
+        self.setObjectName("Scene")
+        self.key_font = theme.font(11, "medium", tabular=True)
+        self.key_room = QFontMetrics(self.key_font).horizontalAdvance(self.KEY_SLOT) + self.KEY_GAP
+        self.setFixedWidth(self.WIDTH + self.key_room)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName("장면")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.name, self.changed, self.missing, self.drift = "", False, (), ()
+        self.back, self.wait, self.key = (), "", ""
+        self.chevron = QIcon(str(theme.CHEVRON))
+        self.clicked.connect(lambda: action())
+        self._describe()
+
+    def suffix(self) -> str:
+        if not self.name:
+            return ""
+        return self.CHANGED if self.changed else self.PARTIAL if self.missing else ""
+
+    def words(self) -> str:
+        return self.name + self.suffix() if self.name else "장면"
+
+    def show_scene(self, name: str, changed: bool, missing=(), drift=(), back=(),
+                   wait: str = "", key: str = "") -> None:
+        """key: the scene's Ctrl+Shift key ("" for a scene with no number); missing: (device, connected now) for what the recall left out ([] for none);
+        drift: what changed by hand since, one line each (Chrome 공유: 장면은 켜짐, 지금
+        꺼짐), named in the tooltip so the owner can tell going back from overwriting; back:
+        the left-out devices connected again; wait: when a scene waits to be finished, what
+        it waits for (녹음이 끝나면)."""
+        missing = tuple(missing) if name and not changed else ()
+        drift = tuple(drift) if name and changed else ()
+        back = tuple(back) if name else ()
+        key = key if name else ""
+        shown = (self.name, self.changed, self.missing, self.drift, self.back, self.wait, self.key)
+        if (name, changed, missing, drift, back, wait, key) != shown:
+            self.name, self.changed, self.missing = name, bool(name) and changed, missing
+            self.drift, self.back, self.wait, self.key = drift, back, wait, key
+            self._describe()
+            self.update()
+
+    def _describe(self) -> None:
+        if not self.name:
+            tip = "장면: 저장한 설정을 한 번에 불러옵니다 (Ctrl+Shift+1~4)"
+        elif self.changed:
+            lines = [f"‘{self.name}’에서 바뀐 설정", *self.drift] if self.drift else [
+                f"장면 ‘{self.name}’{obj(self.name)} 불러온 뒤 직접 바꾼 설정이 있습니다"]
+            if self.back:
+                # Changed by hand since a partial load: the scene is left as it is.
+                back = ", ".join(self.back)
+                lines.append(f"{back}{subject(back)} 다시 연결되었습니다. 장면으로 돌아가면 빠졌던 부분도 불러옵니다")
+            lines.append("메뉴에서 장면으로 돌아가거나 현재 상태로 덮어쓸 수 있습니다")
+            tip = "\n".join(lines)
+        elif self.missing:
+            away = ", ".join(device for device, back in self.missing if not back)
+            back = ", ".join(device for device, back in self.missing if back)
+            lines = [f"장면 ‘{self.name}’: 연결되지 않은 장치가 쓰는 부분만 빼고 불러왔습니다"]
+            if away:
+                lines.append(f"{away}{subject(away)} 연결되어 있지 않습니다")
+            if back:
+                lines.append(f"{back}{subject(back)} 다시 연결되었습니다. "
+                             f"{self.wait or '곧'} 마저 불러옵니다")
+            tip = "\n".join(lines)
+        else:
+            tip = f"장면: {self.name}" + (f" ({self.key})" if self.key else "")
+        self.setToolTip(tip)
+        self.setAccessibleDescription(f"{self.words()}, {self.key}" if self.key else self.words())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)  # the bordered box: rest, hover, pressed and the focus ring
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        left = 10
+        p.save()
+        p.translate(left, (self.height() - GLYPH) / 2)
+        _glyph_path(p, "scene", QColor(QUIET))
+        p.restore()
+        text_left = left + GLYPH + 7
+        # The key's slot is the name's room when there is no key: the name starts where it
+        # always does, so nothing moves; only less of a long name is cut.
+        room = self.width() - text_left - 26 - (self.key_room if self.key else 0)
+        if self.key:
+            # The key in its own slot, right-aligned against the chevron, quiet: it names the
+            # scene's number without competing with the name.
+            p.setFont(self.key_font)
+            p.setPen(QColor(QUIET))
+            p.drawText(QRectF(text_left + room, 0, self.key_room, self.height()),
+                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), self.key)
+        font = theme.font(13)  # a popup's value: regular, as the 소리 길 popups set it
+        metrics = QFontMetrics(font)
+        p.setFont(font)
+        box = QRectF(text_left, 0, room, self.height())
+        align = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        suffix = self.suffix()
+        if not suffix:
+            p.setPen(QColor(TEXT))
+            p.drawText(box, align, metrics.elidedText(self.words(), Qt.TextElideMode.ElideRight,
+                                                      max(0, room)))
+        else:
+            # Cut the name, never the words after it.
+            tail = metrics.horizontalAdvance(suffix)
+            name = metrics.elidedText(self.name, Qt.TextElideMode.ElideRight, max(0, room - tail))
+            if not self.changed:
+                name += suffix[0]  # the comma is the name's; only 일부 빠짐 is yellow
+                suffix = suffix[1:]
+            p.setPen(QColor(QUIET if self.changed else TEXT))
+            p.drawText(box, align, name)
+            p.setPen(QColor(QUIET if self.changed else AMBER))
+            p.drawText(box.adjusted(metrics.horizontalAdvance(name), 0, 0, 0), align, suffix)
+        size = 12
+        self.chevron.paint(p, self.width() - 18, (self.height() - size) // 2, size, size)
+        p.end()
+
+
+class SceneRow(QWidget):
+    """A row of the 장면 menu, as a macOS menu item with a subtitle: the scene's name (with
+    its check while the app is in it) and its Ctrl+Shift key, and under it, in quiet 11 px,
+    what choosing it would change right now (지금과 같음 when nothing would). The changes run
+    to MAX_LINE and then on to a second line, broken between two changes; only what two
+    lines cannot hold is cut with …. A change that cuts my voice to the virtual mic's
+    listeners, or a part left out for a device not connected, is in yellow: a risky load
+    shows before it happens.
+
+    The menu keeps the row's behaviour: it is transparent to the mouse, so the menu hovers,
+    triggers and shows the action's tooltip as for its own rows, and the row draws the
+    menu's highlight while its action is the active one."""
+
+    LEFT, RIGHT = 27, 17  # the menu's own text and key-equivalent columns
+    MAX_LINE = 520  # the widest a line of changes asks the menu to be; past it, a second line
+    LINES = 2  # the most lines of changes; past them the last is cut
+
+    def __init__(self, menu, action, name, keys, changes, checked=False):
+        super().__init__(menu)
+        self.menu, self.action = menu, action
+        self.name, self.keys, self.checked = name, keys, checked
+        self.changes = list(changes) or [("지금과 같음", False)]
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.font, self.small = theme.font(13), theme.font(11)
+        big, little = QFontMetrics(self.font), QFontMetrics(self.small)
+        self.top = 5
+        self.second = self.top + big.lineSpacing() + 1
+        self.lines = self.wrap(self.MAX_LINE)
+        self.setFixedHeight(self.second + len(self.lines) * little.lineSpacing() + 6)
+
+    def sizeHint(self):
+        big, little = QFontMetrics(self.font), QFontMetrics(self.small)
+        head = big.horizontalAdvance(self.name) + (big.horizontalAdvance(self.keys) + 28 if self.keys else 0)
+        line = max(sum(little.horizontalAdvance(text) for text, _ in pieces) for pieces in self.lines)
+        return QSize(self.LEFT + max(head, min(self.MAX_LINE, line)) + self.RIGHT, self.height())
+
+    def line(self) -> str:
+        return ", ".join(words for words, _ in self.changes)
+
+    def wrap(self, width) -> list[list[tuple[str, bool]]]:
+        """The changes as at most LINES lines of (words, risky) pieces no wider than width:
+        a line breaks between two changes (a change too long for a line alone breaks at a
+        space), and what the last line cannot hold is cut with …."""
+        little = QFontMetrics(self.small)
+        last = len(self.changes) - 1
+        todo = [(words + (", " if index < last else ""), risky)
+                for index, (words, risky) in enumerate(self.changes)]
+        lines, pieces, x = [], [], 0
+        while todo:
+            text, risky = todo.pop(0)
+            advance = little.horizontalAdvance(text.rstrip())
+            if x + advance <= width:
+                pieces.append((text, risky))
+                x += little.horizontalAdvance(text)
+                continue
+            if len(lines) == self.LINES - 1:  # the last line: cut here
+                cut = little.elidedText(text, Qt.TextElideMode.ElideRight, int(width - x))
+                pieces.append((cut if cut.strip(" ,…") else "…", risky))
+                todo = []
+                break
+            if pieces:  # the change starts the next line
+                lines.append(pieces)
+                pieces, x = [], 0
+                todo.insert(0, (text, risky))
+                continue
+            # Alone and still too long: as many words as fit, the rest on the next line.
+            words = text.split(" ")
+            fit = max((n for n in range(1, len(words))
+                       if little.horizontalAdvance(" ".join(words[:n])) <= width), default=0)
+            if fit == 0:  # one word wider than a line: cut it there
+                pieces.append((little.elidedText(text, Qt.TextElideMode.ElideRight, width), risky))
+                lines.append(pieces)
+                pieces, x = [], 0
+                continue
+            lines.append([(" ".join(words[:fit]), risky)])
+            todo.insert(0, (" ".join(words[fit:]), risky))
+        if pieces:
+            lines.append(pieces)
+        return lines[:self.LINES] or [[("", False)]]
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        enabled = self.action.isEnabled()
+        lit = enabled and self.menu.activeAction() is self.action
+        if lit:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, round(.12 * 255)))
+            p.drawRoundedRect(QRectF(self.rect()), 5, 5)
+        ink = QColor(WHITE if lit else TEXT if enabled else theme.FAINT)
+        quiet = QColor(QUIET if enabled else theme.FAINT)
+        if self.checked:
+            mark = QPainterPath(QPointF(10, self.top + 9))
+            mark.lineTo(13.5, self.top + 12.5)
+            mark.lineTo(19.5, self.top + 5.5)
+            p.setPen(QPen(ink, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(mark)
+        big, little = QFontMetrics(self.font), QFontMetrics(self.small)
+        right = self.width() - self.RIGHT
+        p.setFont(self.font)
+        p.setPen(ink)
+        keys_w = big.horizontalAdvance(self.keys) + 28 if self.keys else 0
+        head = QRectF(self.LEFT, self.top, right - self.LEFT, big.lineSpacing())
+        align = int(Qt.AlignmentFlag.AlignVCenter)
+        p.drawText(head, align | int(Qt.AlignmentFlag.AlignLeft),
+                   big.elidedText(self.name, Qt.TextElideMode.ElideRight, int(head.width() - keys_w)))
+        if self.keys:
+            p.drawText(head, align | int(Qt.AlignmentFlag.AlignRight), self.keys)
+        # The changes, each in its own tone, on the lines wrap() made (again, should the menu
+        # have come out narrower than the row asked).
+        p.setFont(self.small)
+        room = right - self.LEFT
+        lines = self.lines if room >= self.MAX_LINE else self.wrap(room)
+        for row, pieces in enumerate(lines):
+            x, base = float(self.LEFT), self.second + row * little.lineSpacing() + little.ascent()
+            for text, risky in pieces:
+                p.setPen(QColor(AMBER) if risky and enabled else quiet)
+                p.drawText(QPointF(x, base), text)
+                x += little.horizontalAdvance(text)
+        p.end()
+
+
+class _SlotRow(QStyledItemDelegate):
+    """One row of SceneSlots: a slot (its Ctrl+Shift key, the scene in it or 비어 있음), the
+    단축키 없음 heading, or a scene with no number; a grip on every row that can be dragged."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self, option, index):
+        kind = index.data(SceneSlots.KIND)
+        return QSize(0, SceneSlots.HEAD if kind == "head" else SceneSlots.ROW)
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(option.rect)
+        kind, name = index.data(SceneSlots.KIND), index.data(SceneSlots.NAME)
+        middle = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        if kind == "head":
+            # A grouped list's section label: what the rows under it have in common.
+            p.setFont(theme.font(11, "semibold"))
+            p.setPen(QColor(QUIET))
+            p.drawText(r.adjusted(SceneSlots.PAD, 4, 0, 0), middle, "단축키 없음")
+            p.restore()
+            return
+        chosen = option.state & QStyle.StateFlag.State_Selected and name
+        if chosen:
+            # The grey of a selection (never a role colour), brighter while the list has
+            # the keyboard: the row Alt+Up and Alt+Down move.
+            selection = QColor(WHITE)
+            selection.setAlphaF(.14 if self.view.hasFocus() else .08)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(selection)
+            p.drawRoundedRect(r.adjusted(4, 2, -4, -2), 6, 6)
+        elif index.data(SceneSlots.RULE) and index.row() - 1 != self.view.chosen_row():
+            # One hairline between rows of a group, inset 14 px both sides as a grouped
+            # list's; none touches the selection, above or below it (as a Mac list).
+            p.setPen(QPen(QColor(LINE), 1))
+            p.drawLine(QPointF(r.left() + SceneSlots.PAD, r.top() + .5),
+                       QPointF(r.right() - SceneSlots.PAD, r.top() + .5))
+        if index.row() == self.view.target:
+            # Where a dragged scene would land: the focus ring's blue, as a Mac list shows a
+            # drop target.
+            ring = QColor(theme.FOCUS)
+            ring.setAlphaF(.55)
+            p.setPen(QPen(ring, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(5, 3, -5, -3), 6, 6)
+        if kind == "slot":
+            p.setFont(theme.font(13, tabular=True))
+            p.setPen(QColor(QUIET))
+            p.drawText(r.adjusted(SceneSlots.PAD, 0, 0, 0), middle, shortcut(index.data(SceneSlots.SLOT)))
+        font = theme.font(13)
+        p.setFont(font)
+        room = r.width() - SceneSlots.NAME_X - SceneSlots.PAD - 12 - 14
+        if name:
+            p.setPen(QColor(TEXT))
+            p.drawText(r.adjusted(SceneSlots.NAME_X, 0, 0, 0), middle,
+                       QFontMetrics(font).elidedText(name, Qt.TextElideMode.ElideRight, int(room)))
+            # The grip: three short lines in the sidebar's 1.5 px weight.
+            p.setPen(QPen(QColor(QUIET), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            x, y = r.right() - SceneSlots.PAD - 12, r.center().y()
+            for dy in (-4, 0, 4):
+                p.drawLine(QPointF(x, y + dy), QPointF(x + 12, y + dy))
+        else:
+            p.setPen(QColor(QUIET))
+            p.drawText(r.adjusted(SceneSlots.NAME_X, 0, 0, 0), middle,
+                       "비어 있음" if kind == "slot" else "없음")
+        p.restore()
+
+
+class SceneSlots(QListWidget):
+    """장면 단축키's list: the four slots, Ctrl+Shift+1 to 4, each with its scene or 비어
+    있음, then under 단축키 없음 the scenes with no number. A scene is moved by dragging it
+    onto another place, or with 위로 옮기기 and 아래로 옮기기 (Alt+Up and Alt+Down): it
+    trades places with its neighbour, so a scene moved onto a taken slot gives that scene its
+    own place, and one moved down past slot 4 loses its number. The keys belong to the rows;
+    nothing moves but the names. changed fires on every move and every change of the
+    chosen row."""
+
+    ROW = 36
+    HEAD = 30
+    PAD = 14
+    NAME_X = PAD + 96 + 14  # past "Ctrl+Shift+4" at 13px with tabular figures
+    MOST = 9  # rows shown before the list scrolls
+    KIND, NAME, SLOT, PLACE, RULE = (Qt.ItemDataRole.UserRole + n for n in range(5))
+
+    changed = Signal()
+
+    def __init__(self, slots, rest, current=""):
+        super().__init__()
+        self.setObjectName("SceneOrder")
+        self.setAccessibleName("장면 단축키")
+        self.setItemDelegate(_SlotRow(self))
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDropIndicatorShown(False)  # the target row draws its own ring
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet(
+            f"QListWidget#SceneOrder {{ background: {theme.BG}; border: 1px solid {theme.EDGE};"
+            f" border-radius: 10px; padding: 4px 0; outline: none; }}")
+        self.slots = list(slots) + [None] * (SHORTCUTS - len(slots))
+        self.rest = list(rest)
+        self.target = -1  # the row a drag is over
+        self._fill(current)
+        # The hairlines beside the selection come and go with it.
+        self.currentRowChanged.connect(lambda _row: (self.viewport().update(), self.changed.emit()))
+
+    # --- the places: 0 to 3 are the slots, 4 and on the scenes with no number -------------
+    def arrangement(self):
+        return list(self.slots), list(self.rest)
+
+    def _place_of(self, name):
+        if name in self.slots:
+            return self.slots.index(name)
+        return SHORTCUTS + self.rest.index(name) if name in self.rest else None
+
+    def chosen_row(self) -> int:
+        """The row drawn as the selection (a scene's), -1 when none is."""
+        item = self.currentItem()
+        return self.currentRow() if item is not None and item.data(self.NAME) else -1
+
+    def place(self):
+        """The chosen scene's place, None when no scene is chosen."""
+        item = self.currentItem()
+        return self._place_of(item.data(self.NAME)) if item and item.data(self.NAME) else None
+
+    def _fill(self, current=""):
+        self.blockSignals(True)
+        self.clear()
+        rows = [("slot", name, slot) for slot, name in enumerate(self.slots, 1)]
+        rows.append(("head", None, 0))
+        rows += [("rest", name, 0) for name in self.rest] or [("rest", None, 0)]
+        for index, (kind, name, slot) in enumerate(rows):
+            item = QListWidgetItem(name or "")
+            item.setData(self.KIND, kind)
+            item.setData(self.NAME, name)
+            item.setData(self.SLOT, slot)
+            item.setData(self.RULE, index not in (0, SHORTCUTS + 1) and kind != "head")
+            flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled
+            if name:
+                flags |= Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsDragEnabled
+            item.setFlags(flags)
+            item.setText(name or ("비어 있음" if kind == "slot" else ""))
+            self.addItem(item)
+        height = sum(self.HEAD if k == "head" else self.ROW for k, _, _ in rows[:self.MOST])
+        self.setFixedHeight(height + 10)
+        chosen = next((r for r in range(self.count()) if self.item(r).data(self.NAME) == current), None)
+        if chosen is None:
+            chosen = next((r for r in range(self.count()) if self.item(r).data(self.NAME)), -1)
+        self.setCurrentRow(chosen)
+        self.blockSignals(False)
+
+    def _moved(self, name):
+        self._fill(name)
+        self.viewport().update()
+        self.changed.emit()
+
+    def can_move(self, step: int) -> bool:
+        place = self.place()
+        if place is None:
+            return False
+        if step < 0:
+            return place > 0
+        return place < SHORTCUTS or place < SHORTCUTS + len(self.rest) - 1
+
+    def move(self, step: int) -> None:
+        """Trade places with the neighbour place one up (-1) or down (1), keeping the scene
+        chosen. An empty slot is a place too; past slot 4 the scene loses its number."""
+        if not self.can_move(step):
+            return
+        place = self.place()
+        name = self.currentItem().data(self.NAME)
+        self._trade(place, place + step)
+        self._moved(name)
+
+    def _trade(self, a, b):
+        places = self.slots + self.rest
+        if b >= len(places):  # down past the last slot with no scene under it
+            places.append(None)
+        places[a], places[b] = places[b], places[a]
+        self.slots = places[:SHORTCUTS]
+        self.rest = [n for n in places[SHORTCUTS:] if n]
+
+    def drop(self, source: int, row: int) -> None:
+        """A scene dragged from one row onto another (row -1: under the last). Onto a slot
+        it takes that slot, the scene there taking its old place; onto the heading or a
+        scene with no number it loses its number and lands there."""
+        item = self.item(source)
+        name = item.data(self.NAME) if item else None
+        if not name:
+            return
+        place = self._place_of(name)
+        kind = self.item(row).data(self.KIND) if 0 <= row < self.count() else "end"
+        if kind == "slot":
+            target = row  # the four slot rows lead the list
+            if target == place:
+                return
+            if place < SHORTCUTS:
+                self._trade(place, target)
+            else:
+                other = self.slots[target]
+                self.rest.remove(name)
+                if other:
+                    self.rest.insert(place - SHORTCUTS, other)
+                self.slots[target] = name
+        else:
+            at = (0 if kind == "head" else len(self.rest) if kind == "end"
+                  else self.rest.index(self.item(row).data(self.NAME))
+                  if self.item(row).data(self.NAME) else len(self.rest))
+            # It takes the place of the row it is dropped on (that scene steps aside).
+            if place < SHORTCUTS:
+                self.slots[place] = None
+            else:
+                self.rest.remove(name)
+            self.rest.insert(min(at, len(self.rest)), name)
+        self._moved(name)
+
+    # --- dragging: the rows stay; the names trade places on the drop ----------------------
+    def dragMoveEvent(self, event):
+        row = self.indexAt(event.position().toPoint()).row()
+        if row != self.target:
+            self.target = row
+            self.viewport().update()
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self.target = -1
+        self.viewport().update()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        row = self.indexAt(event.position().toPoint()).row()
+        source = self.currentRow()
+        self.target = -1
+        # Ignored, so the view never moves an item itself: the places are rebuilt instead.
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
+        self.drop(source, row)
+
+    def keyPressEvent(self, event):
+        if event.modifiers() & Qt.KeyboardModifier.AltModifier and event.key() in (
+                Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.move(-1 if event.key() == Qt.Key.Key_Up else 1)
+            return
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) and not event.modifiers():
+            # Up and Down walk the scenes only (an empty slot or the heading is no stop).
+            step = -1 if event.key() == Qt.Key.Key_Up else 1
+            row = self.currentRow() + step
+            while 0 <= row < self.count() and not self.item(row).data(self.NAME):
+                row += step
+            if 0 <= row < self.count():
+                self.setCurrentRow(row)
+            return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.viewport().update()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.viewport().update()
 
 
 def status_ring(recording: bool, sending: bool, listening: bool, preview: bool,

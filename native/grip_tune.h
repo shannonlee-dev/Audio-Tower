@@ -8,7 +8,10 @@
 
 namespace ta {
 
-enum VoiceEngine { Grip = 3, Glide, Clean };
+// Stage (VER8) uses Grip's note logic with a tighter hold (vibrato flattened). Its mix is
+// VocalChain level 3. Without a manual key, Grip, Clean and Stage use the key detected from
+// the singing; Glide stays chromatic.
+enum VoiceEngine { Grip = 3, Glide, Clean, Stage };
 
 // Estimate the vocal tract on the unshifted vowel. An all-pole model is only
 // evaluated as a spectrum (never a recursive synthesis filter). Convert the
@@ -168,6 +171,44 @@ class GripTune {
     double envelope_ = 0, center_ = 0, trail_ = 0;
     const double slow_, glide_, snap_;
 
+    // Grip, Clean and Stage without a manual key (version 20; Stage from the start). The key
+    // comes from a pitch-class histogram of the sung notes (~7 s memory, decided after
+    // ~1.6 s of singing, changed only when clearly better), as in HardTune MAX; until then
+    // the notes are chromatic. With a manual key nothing here runs. Glide stays chromatic.
+    bool stage_ = false, manualKey_ = false;
+    bool autoKey() const { return engine_ != Glide && !manualKey_; }
+    int autoKey_ = -1, keyHop_ = 0, keyCount_ = 0;
+    std::array<float, 12> hist_{};
+    const int keyStride_;      // samples per histogram update (~5.3 ms)
+    const double stageLock_;   // Stage's hold on a note (2.5 ms; Grip 7.6 ms)
+
+    void trackKey(double hz) {
+        if (++keyHop_ < keyStride_) return;
+        keyHop_ = 0;
+        for (float& h : hist_) h *= .9993f;
+        hist_[pitchClass(hz)] += 1;
+        if (++keyCount_ < 40) return;
+        keyCount_ = 0;
+        float total = 0;
+        for (float h : hist_) total += h;
+        if (total < 300) return;
+        static constexpr int major[7] = {0, 2, 4, 5, 7, 9, 11};
+        int best = -1;
+        float bestScore = -1, current = -1;
+        for (int k = 0; k < 12; ++k) {
+            float in = 0;
+            for (int d : major) in += hist_[(k+d)%12];
+            const float triad = 2*hist_[k] + hist_[(k+4)%12] + hist_[(k+7)%12] + hist_[(k+9)%12];  // I and vi
+            const float score = in/total + .02f*triad/total;
+            if (score > bestScore) { bestScore = score; best = k; }
+            if (k == autoKey_) current = score;
+        }
+        if (autoKey_ < 0 || bestScore > current + .04f) {
+            autoKey_ = best;
+            detector_.setKey(autoKey_, false);
+        }
+    }
+
     // Rearm on a short consonant or energy trough even if the note never changed.
     bool articulation(bool consonant, bool valid) {
         envelope_ += slow_*(power_-envelope_);
@@ -259,6 +300,7 @@ class GripTune {
         const bool consonant = high_ > .49*power_ || power_ < .000012;
         const bool valid = fresh && !consonant && state_.targetHz > 0;
         const bool onset = engine_ == Grip && articulation(consonant, valid);
+        if (valid && autoKey()) trackKey(state_.detectedHz);
         gate_ += (valid ? attack_ : release_)*((valid ? 1. : 0.)-gate_);
 
         if (engine_ == Clean) return cleanSample(dry, valid);
@@ -312,7 +354,7 @@ class GripTune {
             goal_ = 1;
             center_ = trail_ = 0;
         }
-        const double speed = engine_ == Glide ? slow_ : edge_ > 0 ? snap_ : lock_;
+        const double speed = engine_ == Glide ? slow_ : edge_ > 0 ? snap_ : stage_ ? stageLock_ : lock_;
         if (edge_ > 0) --edge_;
         ratio_ += (valid ? speed : release_)*(1 + gate_*(goal_-1) - ratio_);
         const float y = reader_.tick(dry, ratio_, held_ ? period_ : 0);
@@ -324,17 +366,21 @@ public:
         attack_(1-std::exp(-1/(rate*.0014))), release_(1-std::exp(-1/(rate*.0011))),
         lock_(1-std::exp(-1/(rate*.0076))),
         periodSmooth_(1-std::exp(-1/(rate*.005))), confirm_(int(rate*.002)),
-        transition_(int(rate*.015)), lookahead_(int(std::round(rate*.0035))), engine_(engine),
+        transition_(int(rate*.015)), lookahead_(int(std::round(rate*.0035))), engine_(pitchEngine(engine)),
         slow_(1-std::exp(-1/(rate*.022))), glide_(1-std::exp(-1/(rate*.068))),
-        snap_(1-std::exp(-1/(rate*.0008))) {
+        snap_(1-std::exp(-1/(rate*.0008))), stage_(engine == Stage),
+        keyStride_(std::max(1, int(std::lround(rate*.00533)))), stageLock_(1-std::exp(-1/(rate*.0025))) {
         ClassicParams params;
         params.eps = .14f;
         params.hysteresisCents = 7;
         detector_.setParams(params);
     }
 
+    // Stage shares Grip's pitch processing.
+    static int pitchEngine(int engine) { return engine == Stage ? Grip : engine; }
     void select(int engine) {
-        engine_ = engine;
+        stage_ = engine == Stage;
+        engine_ = pitchEngine(engine);
         reset();
     }
     void reset() {
@@ -352,10 +398,21 @@ public:
         armed_ = true;
         clearPhrase();
         envelope_ = center_ = trail_ = 0;
+        hist_.fill(0);
+        autoKey_ = -1;
+        keyHop_ = keyCount_ = 0;
+        if (!manualKey_) detector_.setKey(-1, false);  // the detected key starts over
     }
     void setKey(int tonic, bool minor) {
+        manualKey_ = tonic >= 0;
         const int previous = detector_.keyTonic();
-        detector_.setKey(tonic, minor);
+        if (autoKey()) {
+            // Automatic: keep the key found so far (the live monitor repeats this call).
+            if (previous != autoKey_) detector_.setKey(autoKey_, false);
+            if (stage_) return;
+        } else {
+            detector_.setKey(tonic, minor);
+        }
         if (engine_ == Clean && previous != detector_.keyTonic()) center_ = 0;
         if (engine_ == Grip && previous != detector_.keyTonic()) {
             clearPhrase();

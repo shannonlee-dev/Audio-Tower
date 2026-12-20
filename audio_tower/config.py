@@ -78,6 +78,17 @@ def save_mix(path: Path, on: bool) -> None:
     _write(path, {**_read(path), "mix": bool(on)})
 
 
+def load_scenes(path: Path) -> list:
+    """The saved 장면 as stored (core.scenes.from_data reads them); [] when there are none."""
+    scenes = _read(path).get("scenes", [])
+    return scenes if isinstance(scenes, list) else []
+
+
+def save_scenes(path: Path, scenes: list) -> None:
+    """Store the 장면 (core.scenes.to_data's form), keeping the file's other settings."""
+    _write(path, {**_read(path), "scenes": scenes})
+
+
 def save_settings(path: Path, folder: Path) -> None:
     """Save the recording folder, keeping the file's other settings."""
     _write(path, {**_read(path), "save_folder": str(folder)})

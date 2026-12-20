@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import queue
 import tempfile
 import threading
@@ -14,8 +15,8 @@ from ..config import SONG, Mode, load_mix, load_settings, save_mix, save_setting
 from ..core.monitor import Monitor
 from ..core.recorder import Recorder, RecordingResult
 from ..core.takes import companions
-from ..qtui.song import LISTEN_OFF, VERSION_SHORTCUTS, SongView
-from ..tune.presets import PRESETS, version_label, with_mix
+from ..qtui.song import DRY_TITLE, LISTEN_OFF, PRESET_KEYS, VERSION_SHORTCUTS, SongView
+from ..tune.presets import DRY, PRESETS, mix_state, version_label, with_mix
 from .routing import (
     BUSY,
     NO_MIC,
@@ -30,6 +31,59 @@ from .routing import (
 CLIP_WARNING = "입력이 너무 큽니다. 오인페 GAIN을 낮추세요"
 CLIP_THRESHOLD = 0.891  # -1 dBFS
 CLIP_HOLD = 3.0  # seconds the warning stays up
+
+# The F1 sheet in the console: a few lines on reading the app, then the keys.
+HELP_TITLE = "도움말과 단축키"
+# The F1 sheet's 이럴 때 rows: a moment in the owner's words, what to check there (the card
+# or line by its name on screen) and the view a click opens (Console.show_<view>).
+# The last part names what the row's words point at (Console.land): it is marked there.
+HELP_GUIDES = [
+    ("Discord가 내 목소리를 못 들어요",
+     "가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
+     "Discord 입력은 CABLE Output이어야 합니다.", "소리 길", "map", "virtual"),
+    ("이어폰에서 내 목소리가 안 들려요",
+     "듣는 장치 카드에서 그 장치 줄의 목소리를 켜세요. 줄이 없으면 장치 추가로 고르세요.",
+     "소리 길", "map", "outputs"),
+    ("녹화에 팀원 목소리가 안 담겨요",
+     "팀원 목소리 출처를 통화하는 방식대로 고르고, 영상에 들어갈 소리의 팀원 목소리 줄을 보세요.",
+     "녹화 소리", "video", "team"),
+    ("반주 키를 모르겠어요",
+     "분석 시작을 누르고 Chrome에서 반주를 재생하세요. 띠링 소리가 나면 녹음실 비트 키에 넣기를 누르세요.",
+     "키 찾기", "keyfind", "start"),
+]
+HELP_ROWS = [
+    ("소리 길", "왼쪽에서 난 소리가 가운데를 거쳐 오른쪽에서 들립니다. 점선은 꺼진 길입니다."),
+    ("키 찾기", "Chrome 반주를 키가 확실해질 때까지 듣고 찾습니다. 녹음실 비트 키에 넣을 수 있습니다."),
+    ("장면", "툴바의 장면 메뉴에서 장치와 송출 설정을 저장하고 불러옵니다. 튠은 바뀌지 않습니다."),
+    ("녹음 파일", "녹음실의 저장 위치에 남습니다. Ctrl+O로 그 폴더를 엽니다."),
+]
+
+
+def preset_rows():
+    """The F1 sheet's tune keys: Alt+digit by the 튠 grid's rows (a button's place is its
+    key), the first keys once in one quiet line (still working, in the same order), then
+    원음's Ctrl+I. Names only: the VER codes stay in the buttons' tooltips."""
+    per_row = 4  # the 튠 grid's columns (SongView)
+    keys = list(PRESET_KEYS.items())
+    rows = []
+    for start in range(0, len(keys), per_row):
+        part = keys[start:start + per_row]
+        first, last = part[0][0], part[-1][0].removeprefix("Alt+")
+        names = " / ".join(PRESETS[version].name for _key, version in part)
+        rows.append((first if len(part) == 1 else f"{first}~{last}", f"{names} 켜기/끄기"))
+    letters = ", ".join(key.upper() for key, version in VERSION_SHORTCUTS.items() if version != DRY)
+    rows.append(("", f"예전 키 Ctrl+{letters}도 같은 순서로 됩니다"))
+    dry = next(key for key, version in VERSION_SHORTCUTS.items() if version == DRY)
+    rows.append((f"Ctrl+{dry.upper()}", f"{DRY_TITLE} 켜기/끄기"))
+    return rows
+
+
+class KeyGroup(list):
+    """One group of the F1 sheet's keys, (key, action) pairs, under a short section label."""
+
+    def __init__(self, title, keys=()):
+        super().__init__(keys)
+        self.title = title
 
 
 class RecorderApp:
@@ -84,7 +138,7 @@ class RecorderApp:
         self.take_key = None
         self.out_of_key = False  # "키 밖 음 허용": only acts with a chosen key (loose())
         self.take_out_of_key = False
-        # 믹스: optional mixing and reverb on VER1 and VER4, heard and on the take; saved.
+        # 믹스: optional mixing and reverb on VER1, VER2 and VER4, heard and on the take; saved.
         self.mix = self.autotune_ready and load_mix(self.config)
         self.take_mix = False
         self.tune_events = queue.Queue()
@@ -133,6 +187,11 @@ class RecorderApp:
         root.bind("<Control-KeyPress>", self.on_control_shortcut)
         for key in ("F5", "F1", "Escape"):
             root.bind(f"<{key}>", lambda event, action=key: self.run_shortcut(action))
+        if self.monitor is not None:
+            # Alt+1 to Alt+7: the tune presets in the 튠 grid's reading order.
+            for key in PRESET_KEYS:
+                root.bind(f"<Alt-Key-{key.removeprefix('Alt+')}>",
+                          lambda event, action=key: self.run_shortcut(action))
         if open_console:
             from ..qtui.console import Console
 
@@ -146,8 +205,8 @@ class RecorderApp:
         # Windows Tk에서 0x8은 NumLock이다. Alt 비트만 검사한다.
         if event.state & 0x20000:  # AltGr 및 Ctrl+Alt 조합은 가로채지 않는다.
             return None
-        key = {82: "r", 83: "s", 80: "p", 79: "o", 84: "t", 85: "u", 73: "i", 75: "k",
-               74: "j", 57: "9"}.get(
+        key = {82: "r", 83: "s", 80: "p", 79: "o", 84: "t", 78: "n", 85: "u", 73: "i", 75: "k",
+               74: "j", 56: "8", 57: "9", 70: "f"}.get(
             event.keycode, event.keysym.lower()
         )
         return self.run_shortcut(key)
@@ -160,10 +219,12 @@ class RecorderApp:
             button = self.shortcut_buttons[action]
             if str(button.cget("state")) != "disabled":
                 button.invoke()
-        elif action in VERSION_SHORTCUTS and self.monitor is not None:
-            version = VERSION_SHORTCUTS[action]
+        elif (action in VERSION_SHORTCUTS or action in PRESET_KEYS) and self.monitor is not None:
+            version = VERSION_SHORTCUTS.get(action) or PRESET_KEYS[action]
             if str(self.view.listen_buttons[version].cget("state")) != "disabled":
                 self.toggle_listen(version)
+        elif action == "f" and self._keyfind_on_screen():
+            self.console.keyfind.toggle()  # 분석 시작, or 취소 while it listens
         elif action == "F1":
             self.show_shortcuts()
         elif action == "Escape":
@@ -172,14 +233,30 @@ class RecorderApp:
             return None
         return "break"
 
+    def _keyfind_on_screen(self) -> bool:
+        """Ctrl+F reaches 키 찾기 only while its page is the one shown."""
+        console = getattr(self, "console", None)
+        page = getattr(console, "keyfind", None)
+        return page is not None and console.on_page(page.frame)
+
     def shortcut_rows(self):
-        """The F1 sheet as groups of (key, action), in the words the buttons use."""
+        """The F1 sheet as groups of (key, action), in the words the buttons use: with the
+        console, the window's own keys, the studio's (and 키 찾기's Ctrl+F) and moving
+        around, each a KeyGroup under its label."""
         console = getattr(self, "console", None) is not None
-        keys = [("Ctrl+Shift+X", f"모두 중지 ({STOP_PARTS})")] if console else []
-        keys += [
+        app = KeyGroup("앱 전체", [
+            ("Ctrl+1~5", "소리 길 / 앱별 믹서 / 녹화 소리 / 녹음실 / 키 찾기"),
+            ("Ctrl+Shift+1~4", "1~4번 장면 불러오기"),
+            ("Ctrl+Shift+X", f"모두 중지 ({STOP_PARTS})"),
+            ("F5", "장치 새로고침"),
+            ("F1", HELP_TITLE),
+        ])
+        # Without the console the studio's window is the app: its keys need no labels.
+        label = KeyGroup if console else (lambda _title, keys: list(keys))
+        keys = label("녹음실과 키 찾기", [
             ("Ctrl+R", "녹음 시작"),
             ("Ctrl+S", "녹음 종료 및 저장"),
-        ]
+        ])
         if "p" in self.shortcut_buttons:  # the studio has no play button, so no Ctrl+P
             keys.append(("Ctrl+P", "최근 파일 재생"))
         keys += [
@@ -187,26 +264,40 @@ class RecorderApp:
             ("Ctrl+O", "저장 폴더 열기"),
         ]
         if self.monitor is not None:
-            keys += [(f"Ctrl+{key.upper()}", f"{version_label(n)} 켜기/끄기")
-                     for key, n in VERSION_SHORTCUTS.items()]
-        keys.append(("F5", "장치 새로고침"))
+            keys += preset_rows()
         if console:
-            keys.append(("Ctrl+1~4", "소리 길 / 앱별 믹서 / 녹화 소리 / 녹음실"))
-        keys.append(("F1", "단축키 안내"))
-        moves = [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")]
+            keys.append(("Ctrl+F", "키 찾기: 분석 시작 / 취소"))
+        else:
+            keys += [("F5", "장치 새로고침"), ("F1", "단축키 안내")]
+        moves = label("이동", [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")])
         if console:
             moves.append(("화살표", "소리 길의 연결선과 Windows 장치 사이 이동"))
-        return [keys, moves]
+        return [HELP_ROWS, app, keys, moves] if console else [keys, moves]
+
+    def help_guides(self):
+        """The F1 sheet's 이럴 때 rows with the view each opens: (situation, check, view,
+        action); none without the console's views. The action lands on the view with what
+        the row names marked (Console.land)."""
+        console = getattr(self, "console", None)
+        if console is None:
+            return []
+        return [(situation, check, place, functools.partial(console.land, view, spot))
+                for situation, check, place, view, spot in HELP_GUIDES]
 
     def show_shortcuts(self):
         from .dialogs import messagebox
 
+        rows = self.shortcut_rows()
+        guides = self.help_guides()
+        about = rows.pop(0) if guides and rows and rows[0] is HELP_ROWS else ()
         messagebox.showinfo(
-            "단축키 안내",
-            "앱 창이 활성화되어 있을 때 사용할 수 있습니다.\n"
+            HELP_TITLE if getattr(self, "console", None) is not None else "단축키 안내",
+            "단축키는 앱 창이 활성화되어 있을 때 쓸 수 있습니다. "
             "사용할 수 없는 버튼의 단축키는 동작하지 않습니다.",
             parent=self.root,
-            rows=self.shortcut_rows(),
+            rows=rows,
+            guides=guides,
+            about=about,
         )
 
     def show_warning(self, title, message, detail=""):
@@ -261,14 +352,16 @@ class RecorderApp:
             self.view.monitor_output.configure(state="readonly" if ready and idle else "disabled")
             self.update_route(ready and idle)
             self.view.set_key(self.autotune_key, self.autotune_ready and self.state != "tuning")
-            clean = self.autotune_on and self.autotune_version == 9
-            self.view.mix.set(self.mix and not clean)
-            # While no preset can run, 믹스 has nothing to mix: off like the presets, with
-            # their reason, its value kept for when they can run again.
-            editable = ready and self.autotune_ready and self.state != "tuning" and not clean
+            # 믹스 is on only where it changes the sound (스냅, 자연 or 원음 running); elsewhere it
+            # is off with its reason and shows what really happens, its saved value kept.
+            # While no preset can run it is off like the presets, with their reason.
+            shown, mix_why = mix_state(self.autotune_version, self.autotune_on, self.mix)
+            self.view.mix.set(shown)
+            editable = (ready and self.autotune_ready and self.state != "tuning"
+                        and not mix_why)
             self.view.mix_box.configure(state="normal" if editable else "disabled")
             if hasattr(self.view, "set_mix_why"):
-                self.view.set_mix_why("" if ready else why)
+                self.view.set_mix_why(why if not ready else mix_why if self.autotune_ready else "")
 
     def is_cable(self, name):
         return self.device_policy.virtual_output(name)
@@ -454,8 +547,7 @@ class RecorderApp:
     def apply_preset(self, version, enabled, key):
         preset = PRESETS[version]
         strength = preset.strength if enabled else tune.OFF
-        effective_key = key or (preset.default_key if enabled else None)
-        self.monitor.set_autotune(strength, effective_key, preset.engine, self.loose(key),
+        self.monitor.set_autotune(strength, key, preset.engine, self.loose(key),
                                   enabled and preset.use_mix(self.mix))
 
     def toggle_listen(self, version: int = 1):
@@ -465,7 +557,7 @@ class RecorderApp:
         if self.monitor is None:
             return
         if not self.autotune_ready:
-            version = 4
+            version = DRY
         enabled = not (self.monitor_on and self.autotune_on and self.autotune_version == version)
         try:
             self.apply_preset(version, enabled, self.autotune_key)
@@ -535,7 +627,8 @@ class RecorderApp:
             self.show_monitor_status()
 
     def mixed(self):
-        return self.autotune_on and self.mix and self.autotune_version in (1, 4)
+        """The 믹스 switch's own mix for a take: only where it changes the sound, as live."""
+        return self.autotune_on and self.mix and PRESETS[self.autotune_version].mix_switch
 
     def begin_tuning(self, path, level, key, version, out_of_key, mix):
         self.state = "tuning"
@@ -585,6 +678,8 @@ class RecorderApp:
             # Song takes also record the MR that other apps (a browser) play meanwhile.
             backing = None
             if self.native_audio and self.loopback_ok:
+                if self.console is not None:
+                    self.console.release_loopback()  # 키 찾기 hands the one loopback over
                 backing = self.platform.console.loopback()
             self.backing_offered = backing is not None
             self.recorder.start(self.folder, self.devices[self.view.mic.current()][0], backing)
@@ -596,7 +691,7 @@ class RecorderApp:
         preset = PRESETS[self.autotune_version]
         self.tune_take = preset.strength if self.autotune_on else tune.OFF
         self.tune_version_take = self.autotune_version
-        self.take_key = self.autotune_key or (preset.default_key if self.autotune_on else None)
+        self.take_key = self.autotune_key
         self.take_out_of_key = self.loose(self.autotune_key)
         self.take_mix = self.mixed() or (self.autotune_on and preset.built_in_mix)
         self.view.timer.set("00:00")

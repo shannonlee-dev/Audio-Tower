@@ -36,17 +36,51 @@ from ..core.mix import MAX_VOLUME, RATE, SYNC_RANGE_MS, Mix, Player
 from ..core.takes import backing_track
 from ..ui.dialogs import filedialog, messagebox
 from . import theme
-from .dialogs import explain
+from .dialogs import explain, output_action
 from .kit import Card, Group, focus_ring, pill, separator, set_on
 from .paths import Code
 from .theme import BG, CHROME, INK, TEXT, TRACK, VOICE, WHITE, polish
 
 MR_COLOR = CHROME
 TRACKS = (("voice", "목소리", VOICE), ("mr", "MR", MR_COLOR))
-CODES = {"voice": "V", "mr": "MR"}
+# A track's code: V for my voice; MR is no sound code of its own (the codes are V, C and M),
+# so its badge is a music-note glyph and its name says MR (NoteCode).
+CODES = {"voice": "V", "mr": ""}
 ROLES = {"voice": "voice", "mr": "chrome"}
 SAVE_DELAY_MS = 600
 TICK_MS = 40
+
+
+class NoteCode(Code):
+    """MR's badge: the code's rounded square with a music note in place of a letter (a second
+    letter code would read as a sound code beside V, C and M). Tinted while the track is
+    heard, grey while it is not, as Code."""
+
+    def __init__(self, color, size=20, name="MR"):
+        super().__init__("", color, size=size, name=name)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)  # the square
+        n = self.height()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = QColor(self.color if self.on else theme.QUIET)
+        p.setPen(QPen(ink, max(1.3, n * .075), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        x = (self.width() - n) / 2
+        stem = x + n * .58
+        p.drawLine(QPointF(stem, n * .68), QPointF(stem, n * .24))
+        flag = QPainterPath(QPointF(stem, n * .24))
+        flag.cubicTo(QPointF(stem + n * .04, n * .36), QPointF(stem + n * .2, n * .34),
+                     QPointF(stem + n * .18, n * .5))
+        p.drawPath(flag)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ink)
+        p.translate(x + n * .45, n * .7)
+        p.rotate(-20)
+        p.drawEllipse(QPointF(0, 0), n * .15, n * .11)
+        p.end()
 
 
 class _KeyFocus:
@@ -334,6 +368,7 @@ class MixerWindow:
         self.player = Player(audio, self.mix)
         self.scale = s = scale
         self.on_exported = lambda path: None
+        self.choose_output = None  # opens the Windows output picker (SongTakes sets it)
         self.on_closed = lambda: None
         self.closed = False
         self.ready = False  # no saving while the faders take their first values
@@ -391,14 +426,13 @@ class MixerWindow:
             names = QHBoxLayout()
             names.setSpacing(px(8))
             # The track's code, as every view names the sound: V for my voice; MR, which came
-            # from the browser, in the apps' blue. Tinted while the track is heard.
-            code = Code(CODES[key], color, size=round(20 * s), name=label)
-            if len(CODES[key]) > 1:
-                code.setFixedWidth(round(28 * s))
+            # from the browser, a note glyph in the apps' blue. Tinted while the track is heard.
+            if CODES[key]:
+                code = Code(CODES[key], color, size=round(20 * s), name=label)
+            else:
+                code = NoteCode(color, size=round(20 * s), name=label)
             names.addWidget(code)
-            names.addSpacing(round(28 * s) - code.width())
-            # MR's code is its whole name: the line does not say it twice.
-            name = QLabel("" if label == CODES[key] else label)
+            name = QLabel(label)
             name.setFont(theme.font(13 * s, "semibold"))
             name.setFixedWidth(px(48))
             names.addWidget(name)
@@ -574,7 +608,8 @@ class MixerWindow:
             self.player.play()
         except Exception as exc:
             text, detail = explain(exc, "출력 장치 연결을 확인하고 다시 재생하세요.")
-            messagebox.showerror("재생 실패", text, parent=self.window, detail=detail)
+            messagebox.showerror("재생 실패", text, parent=self.window, detail=detail,
+                                 action=output_action(self.choose_output))
             return
         self.play_button.set_playing(True)
         self.tick_timer.start()

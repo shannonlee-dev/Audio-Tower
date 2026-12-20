@@ -14,11 +14,12 @@ from array import array
 from pathlib import Path
 
 from ..core.takes import raw_original, record_path
-from .native import CLEAN, OFF, ON, VER1, VER3, AutoTune
+from .native import CLEAN, OFF, ON, STAGE, VER1, VER3, AutoTune
 
 # Saved mode3 takes keep the reverb/delay tail: until the output stays below -60 dBFS,
-# at most 2 s, with the last 50 ms faded out.
+# at most 2 s (VER8 STAGE: 4 s, its room rings for T60 ~2.3 s), with the last 50 ms faded out.
 TAIL_MAX_SECONDS = 2.0
+STAGE_TAIL_MAX_SECONDS = 4.0
 TAIL_FLOOR_DBFS = -60.0
 TAIL_FADE_SECONDS = 0.05
 # The chain's AutoLevel starts from the voiced RMS of the whole take, measured like its own
@@ -75,11 +76,16 @@ def voiced_rms_dbfs(reader, chunk: int = 1 << 16) -> float | None:
     return 10 * math.log10(sum(voiced) / len(voiced))
 
 
-def _ring_out(tuner: AutoTune, rate: int) -> bytes:
+def tail_seconds(version: int) -> float:
+    """The longest reverb/delay tail a render of this version keeps."""
+    return STAGE_TAIL_MAX_SECONDS if version == STAGE else TAIL_MAX_SECONDS
+
+
+def _ring_out(tuner: AutoTune, rate: int, seconds: float = TAIL_MAX_SECONDS) -> bytes:
     """mode3's reverb/delay tail after a take: the chain fed silence, cut after the last
-    sample above TAIL_FLOOR_DBFS (at most TAIL_MAX_SECONDS), the end faded to zero. The
-    chain is causal, so rendering the whole limit and trimming equals stopping there."""
-    samples = array("h", tuner.process(bytes(int(TAIL_MAX_SECONDS * rate) * 2)))
+    sample above TAIL_FLOOR_DBFS (at most `seconds`), the end faded to zero. The chain is
+    causal, so rendering the whole limit and trimming equals stopping there."""
+    samples = array("h", tuner.process(bytes(int(seconds * rate) * 2)))
     floor = 32768 * 10 ** (TAIL_FLOOR_DBFS / 20)
     end = next((i + 1 for i in range(len(samples) - 1, -1, -1) if abs(samples[i]) > floor), 0)
     del samples[end:]
@@ -96,7 +102,7 @@ def tune_file(source: Path, destination: Path, level: int = ON, key=None,
     """Tune a mono 16-bit WAV; output is time-aligned with the input (latency removed).
 
     VER3 (mode3) starts its AutoLevel from the whole take's voiced level and keeps the
-    reverb/delay tail, so its file can be up to TAIL_MAX_SECONDS longer than the input."""
+    reverb/delay tail, so its file can be up to tail_seconds(version) longer than the input."""
     if version == CLEAN:
         mix = False
     if level == OFF and not mix:
@@ -129,10 +135,10 @@ def tune_file(source: Path, destination: Path, level: int = ON, key=None,
                 tail = tuner.process(bytes(tuner.latency * 2))
                 writer.writeframes(tail[skip:])
                 if ring_out:
-                    writer.writeframes(_ring_out(tuner, rate))
+                    writer.writeframes(_ring_out(tuner, rate, tail_seconds(version)))
         finally:
             tuner.close()
-    longest = total + (int(TAIL_MAX_SECONDS * rate) if ring_out else 0)
+    longest = total + (int(tail_seconds(version) * rate) if ring_out else 0)
     with wave.open(str(destination), "rb") as check:
         if not total <= check.getnframes() <= longest:
             raise OSError("하드튠 결과 길이가 원본과 다릅니다.")

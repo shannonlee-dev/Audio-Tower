@@ -1,0 +1,358 @@
+--- a/tests/test_classic.cpp
++++ b/tests/test_classic.cpp
+@@ -1180,7 +1180,137 @@
+     return x;
+ }
+ 
+-static void api_version_13() { CHECK(ta_version() == 13); }
++static void api_version_20() { CHECK(ta_version() == 20); }
++
++// FNV-1a over the exact float values of a render (mantissa and exponent, no type punning).
++static unsigned long long renderHash(const std::vector<float>& y, unsigned long long h = 1469598103934665603ull) {
++    for (const float v : y) {
++        int e = 0;
++        const long long m = std::llround(std::ldexp(std::frexp(static_cast<double>(v), &e), 24));
++        for (const long long part : {m, static_cast<long long>(e)})
++            for (int b = 0; b < 8; ++b) {
++                h ^= static_cast<unsigned long long>(part >> (8 * b)) & 0xffu;
++                h *= 1099511628211ull;
++            }
++    }
++    return h;
++}
++
++// D major melody, twice (6 s): long enough for the automatic key to settle.
++static std::vector<float> dMajorSong() {
++    std::vector<float> song;
++    const int notes[] = {62, 64, 66, 67, 69, 71, 73, 74, 71, 69, 66, 62};
++    for (int r = 0; r < 2; ++r)
++        for (int n : notes) {
++            const auto t = tone(440.0 * std::pow(2.0, (n - 69) / 12.0), 0.25);
++            song.insert(song.end(), t.begin(), t.end());
++        }
++    return song;
++}
++
++// C API v20: engine 6 = Stage (VER8). Without a mix it is GripTune(Stage); with any mix
++// level the tune-less chain runs its STAGE preset (level 3). Grip (engine 3) keeps its own
++// pitch processing and the ON mix.
++static void api_stage() {
++    const auto x = apiSignal();
++    for (int level : {0, 1, 2}) {
++        ta_tuner* t = ta_create_ex(kRate, 0);
++        ta_set_engine(t, 6);
++        ta_set_mix(t, level);
++        ta_set_level_hint(t, -27.5f);
++        ta::GripTune stage(kRate, ta::Stage);
++        ta::VocalChain mix(kRate, false);
++        mix.setLevel(3);
++        mix.setLevelHint(-27.5f);
++        std::vector<float> want(x.size());
++        stage.process(x.data(), want.data(), x.size());
++        if (level) mix.process(want.data(), want.data(), x.size());
++        CHECK(firstDiff(apiRun(t, x, false), want) == x.size());
++        CHECK(ta_latency(t) == stage.latency() + (level ? 51 : 0));
++        ta_destroy(t);
++    }
++    // Back to Grip with the mix on: Grip -> ON mix, as in version 19.
++    {
++        ta_tuner* t = ta_create_ex(kRate, 0);
++        ta_set_engine(t, 6);
++        ta_set_mix(t, 1);
++        ta_set_engine(t, 3);
++        ta::GripTune grip(kRate, ta::Grip);
++        ta::VocalChain mix(kRate, false);
++        std::vector<float> want(x.size());
++        grip.process(x.data(), want.data(), x.size());
++        mix.process(want.data(), want.data(), x.size());
++        CHECK(firstDiff(apiRun(t, x, false), want) == x.size());
++        ta_destroy(t);
++    }
++    // Stage and Grip differ (tighter hold), the same Grip object does not remember Stage.
++    {
++        ta::GripTune grip(kRate, ta::Grip), back(kRate, ta::Grip), stage(kRate, ta::Stage);
++        std::vector<float> a(x.size()), b(x.size()), c(x.size());
++        back.select(ta::Stage);
++        back.process(x.data(), b.data(), x.size());
++        back.select(ta::Grip);
++        back.process(x.data(), b.data(), x.size());
++        grip.process(x.data(), a.data(), x.size());
++        stage.process(x.data(), c.data(), x.size());
++        CHECK(firstDiff(a, b) == x.size());
++        CHECK(firstDiff(a, c) < x.size());
++    }
++    // Automatic key (version 20: Grip and Clean as well as Stage): a D major melody makes
++    // engines 3, 5 and 6 report D (2); Glide (4) stays chromatic (-1). A manual key wins,
++    // and the repeated "automatic" call of the live monitor keeps the key found so far.
++    {
++        const auto song = dMajorSong();
++        for (int engine : {6, 3, 5, 4}) {
++            const int found = engine == 4 ? -1 : 2;
++            ta_tuner* t = ta_create_ex(kRate, 0);
++            ta_set_engine(t, engine);
++            apiRun(t, song, false);
++            CHECK(ta_key(t) == found);
++            ta_set_key(t, -1, 0);
++            CHECK(ta_key(t) == found);
++            ta_set_key(t, 9, 0);
++            CHECK(ta_key(t) == 9);
++            ta_destroy(t);
++        }
++    }
++    std::printf("  C API v20: engine 6 = Stage (Grip notes, tight hold, auto key) + STAGE mix; auto key also for 3 and 5\n");
++}
++
++// Version 20 finds the key in the singing for Grip (3) and Clean (5) too, as Stage (6) did.
++// With a manual key set the pitch processing is unchanged: renders of every Grip-family
++// engine with manual keys (and Glide (4), which stays chromatic, without one) hash exactly
++// as they did before the automatic key (hashes recorded with that build, g++ -O2).
++static void api_manual_key_unchanged() {
++    const std::vector<float> inputs[] = {dMajorSong(), apiSignal()};
++    const int keys[][2] = {{9, 0}, {3, 0}, {4, 1}};
++    struct Expect { int engine; bool manual; unsigned long long hash; };
++    const Expect expected[] = {
++        {3, true, 0xc6b64af92608e83full}, {4, true, 0xaf0910bcb27b126bull}, {5, true, 0x141d4dbcbe452b68ull}, {6, true, 0xf8c1acb700415f8dull}, {4, false, 0xa40656fe8254f3e7ull},
++    };
++    for (const auto& want : expected) {
++        unsigned long long h = 1469598103934665603ull;
++        for (const auto& x : inputs) {
++            if (want.manual) {
++                for (const auto& key : keys) {
++                    ta_tuner* t = ta_create_ex(kRate, 0);
++                    ta_set_engine(t, want.engine);
++                    ta_set_key(t, key[0], key[1]);
++                    h = renderHash(apiRun(t, x, false), h);
++                    ta_destroy(t);
++                }
++            } else {
++                ta_tuner* t = ta_create_ex(kRate, 0);
++                ta_set_engine(t, want.engine);
++                h = renderHash(apiRun(t, x, false), h);
++                CHECK(ta_key(t) == -1);
++                ta_destroy(t);
++            }
++        }
++        std::printf("  engine %d %s key: render hash %016llx\n", want.engine, want.manual ? "manual" : "no", h);
++        CHECK(h == want.hash);
++    }
++}
+ 
+ // C API v11: the mix is mode3's chain without its tuner after engines 0/1 or after mode3
+ // at level 0; nothing is added while mode3 tunes; level 0 leaves the output untouched.
+@@ -1344,7 +1474,9 @@
+     engine_switch_crossfades_without_dropout();
+     engine_switch_to_and_from_the_chain();
+     engine_switch_keeps_the_chain_level();
+-    api_version_13();
++    api_version_20();
++    api_stage();
++    api_manual_key_unchanged();
+     api_mix();
+     api_gate_off_is_bit_identical();
+     api_gate_only_render();
+--- a/tests/test_vocal.cpp
++++ b/tests/test_vocal.cpp
+@@ -5,7 +5,9 @@
+ #include <cfloat>
+ #include <cmath>
+ #include <cstdio>
++#include <limits>
+ #include <random>
++#include <utility>
+ #include <vector>
+ 
+ #include "dsp/denoiser.h"
+@@ -457,8 +459,9 @@
+     return x;
+ }
+ 
+-static std::vector<float> runChain(int level, const std::vector<float>& x, std::size_t block = 480) {
+-    ta::VocalChain c(kRate);
++static std::vector<float> runChain(int level, const std::vector<float>& x, std::size_t block = 480,
++                                   bool withTune = true) {
++    ta::VocalChain c(kRate, withTune);
+     c.setLevel(level);
+     std::vector<float> y(x.size());
+     for (std::size_t i = 0; i < x.size(); i += block) c.process(&x[i], &y[i], std::min(block, x.size() - i));
+@@ -543,14 +546,14 @@
+ }
+ 
+ static void chain_levels_match_across_gain() {
+-    for (int level : {1, 2}) {
++    for (int level : {1, 2, 3}) {
+         const auto quiet = song(-30.0, 10.0, 31), loud = song(-6.0, 10.0, 31);
+         const auto yq = runChain(level, quiet), yl = runChain(level, loud);
+         const double rq = rmsDb(yq, at(4.0), yq.size()), rl = rmsDb(yl, at(4.0), yl.size());
+         const double pq = 20 * std::log10(peakAbs(yq)), pl = 20 * std::log10(peakAbs(yl));
+         const double lq = lufs(yq, at(4.0), yq.size()), ll = lufs(yl, at(4.0), yl.size());
+         std::printf("  %s: -30 dBFS peak in -> RMS %.2f dBFS, %.2f LUFS, peak %.2f dBFS; -6 dBFS peak in -> RMS %.2f dBFS, %.2f LUFS, peak %.2f dBFS; diff %.2f dB\n",
+-                    level == 1 ? "ON" : "MAX", rq, lq, pq, rl, ll, pl, std::fabs(rq - rl));
++                    level == 1 ? "ON" : level == 2 ? "MAX" : "STAGE", rq, lq, pq, rl, ll, pl, std::fabs(rq - rl));
+         CHECK(std::fabs(rq - rl) <= 4.0);
+         CHECK(pq <= -1.0 && pl <= -1.0);
+         CHECK(std::fabs(ll + 16.0) <= 3.0);  // make-up: vocal alone near -16 LUFS
+@@ -596,6 +599,151 @@
+     }
+ }
+ 
++// Version 20, STAGE (level 3, the VER8 mix): a small, long, dark room - the tail starts
++// about 20 dB under the voice and decays at ~26 dB/s (T60 ~2.3 s) - and no delay.
++static void stage_room() {
++    for (bool withTune : {false, true}) {
++        auto x = voice(220.0, 1.0, -18.0);
++        const std::size_t end = x.size();
++        append(x, std::vector<float>(at(3.0), 0.0f));
++        const auto y = runChain(3, x, 480, withTune);
++        const double body = rmsDb(y, end - at(0.2), end);
++        const double at100 = rmsDb(y, end + at(0.08), end + at(0.12));
++        double sx = 0, sy = 0, sxx = 0, sxy = 0;
++        int n = 0;
++        for (double t = 0.1; t < 0.8; t += 0.01, ++n) {
++            const double d = rmsDb(y, end + at(t), end + at(t + 0.01));
++            sx += t, sy += d, sxx += t * t, sxy += t * d;
++        }
++        const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
++        const double after3 = 20 * std::log10(peakAbs(y, end + at(2.9)) + 1e-30);
++        std::printf("  STAGE%s: voice %.1f dBFS, tail at 100 ms %.1f dB under it, decay %.1f dB/s (T60 %.2f s), peak at 2.9 s %.1f dBFS\n",
++                    withTune ? "" : " mix", body, body - at100, slope, -60.0 / slope, after3);
++        CHECK(body - at100 >= 16.0 && body - at100 <= 24.0);
++        CHECK(-60.0 / slope >= 1.6 && -60.0 / slope <= 2.8);  // phrase-end measure on real renders: ~2.3 s
++        CHECK(after3 < -60.0);
++        CHECK(allFinite(y));
++    }
++    CHECK(!ta::VocalChain::preset(3).space.delay);
++}
++
++// Burst response of a chain, normalised autocorrelation: its largest |r| over 100-600 ms
++// lags and where it is. A delay repeat shows as a peak at its delay time.
++static std::pair<double, double> burstRepeat(ta::VocalChain& c) {
++    auto x = noise(0.04, -12.0, 9);
++    append(x, std::vector<float>(at(1.5), 0.0f));
++    std::vector<float> y(x.size());
++    c.process(x.data(), y.data(), x.size());
++    double r0 = 0, best = 0;
++    long bestLag = 0;
++    for (const float v : y) r0 += static_cast<double>(v) * v;
++    for (long lag = static_cast<long>(at(0.1)); lag <= static_cast<long>(at(0.6)); ++lag) {
++        double r = 0;
++        for (std::size_t n = lag; n < y.size(); ++n) r += static_cast<double>(y[n - lag]) * y[n];
++        if (std::fabs(r) > best) best = std::fabs(r), bestLag = lag;
++    }
++    return {best / r0, 1000.0 * bestLag / kRate};
++}
++
++// Version 20: the delay plays only in mode3 itself (the chain with its tuner, VER3) at MAX.
++// The tune-less chain - the mix after every other engine - has none at any level. The only
++// difference from version 19 is the delay return: a mix chain equals one that sends to the
++// version-19 MAX delay with its return at zero gain, bit for bit, and adding the return
++// back brings the 250 ms repeats back.
++static void delay_only_in_mode3() {
++    CHECK(!ta::VocalChain::preset(1).space.delay);
++    CHECK(ta::VocalChain::preset(2).space.delay);  // mode3 MAX (VER3): unchanged
++    CHECK(!ta::VocalChain::preset(3).space.delay);
++    {
++        ta::VocalChain mode3(kRate);
++        mode3.setLevel(2);
++        CHECK(mode3.space().delay);
++    }
++    const auto x = song(-12.0, 3.0, 5);
++    for (int level : {1, 2, 3}) {
++        ta::VocalChain mix(kRate, false), zero(kRate, false);
++        mix.setLevel(level);
++        zero.setLevel(level);
++        CHECK(!mix.space().delay);
++        auto sp = ta::VocalChain::preset(level).space;
++        sp.delay = true;
++        sp.delayWetDb = -std::numeric_limits<double>::infinity();
++        zero.setSpace(sp);
++        std::vector<float> a(x.size()), b(x.size());
++        mix.process(x.data(), a.data(), x.size());
++        zero.process(x.data(), b.data(), x.size());
++        CHECK(a == b);
++    }
++    ta::VocalChain mix(kRate, false), v19(kRate, false), mode3(kRate);
++    mix.setLevel(2);
++    v19.setLevel(2);
++    mode3.setLevel(2);
++    auto sp = v19.space();
++    sp.delay = true;  // version 19's MAX mix
++    v19.setSpace(sp);
++    const auto [rMix, lagMix] = burstRepeat(mix);
++    const auto [r19, lag19] = burstRepeat(v19);
++    const auto [r3, lag3] = burstRepeat(mode3);
++    std::printf("  burst repeats over 100-600 ms: mix MAX |r| %.3f at %.1f ms; with the v19 delay %.3f at %.1f ms; mode3 MAX %.3f at %.1f ms\n",
++                rMix, lagMix, r19, lag19, r3, lag3);
++    CHECK(rMix < 0.03);  // the reverb alone: ~0.015
++    CHECK(r19 > 0.04 && std::fabs(lag19 - 250.0) <= 2.0);
++    CHECK(r3 > 0.04 && std::fabs(lag3 - 250.0) <= 2.0);
++    // STAGE, tuned or not: no repeats either.
++    for (bool withTune : {false, true}) {
++        ta::VocalChain stage(kRate, withTune);
++        stage.setLevel(3);
++        const auto [r, lag] = burstRepeat(stage);
++        std::printf("  STAGE%s burst: |r| %.3f at %.1f ms\n", withTune ? "" : " mix", r, lag);
++        CHECK(r < 0.03);
++    }
++}
++
++// The space (reverb, delay) and the per-level tone never touch the tuned dry voice: two
++// chains with very different spaces produce the same dry samples; levels 1 and 2 have no
++// tone (exact pass-through), so their dry path is that of version 19.
++static void chain_space_leaves_dry_path() {
++    const auto x = song(-12.0, 3.0, 5);
++    for (int level : {1, 2, 3}) {
++        ta::VocalChain a(kRate), b(kRate);
++        a.setLevel(level);
++        b.setLevel(level);
++        auto other = b.space();
++        other.reverbDecaySec = 0.5;
++        other.reverbWetDb = -6.0;
++        other.reverbLpHz = 12000.0;
++        other.delay = !other.delay;
++        b.setSpace(other);
++        bool same = true, differs = false;
++        for (std::size_t i = 0; i < x.size(); ++i) {
++            float ya, yb;
++            a.process(&x[i], &ya, 1);
++            b.process(&x[i], &yb, 1);
++            same = same && a.dryOutput() == b.dryOutput();
++            differs = differs || ya != yb;
++        }
++        CHECK(same);
++        CHECK(differs);
++    }
++    for (int level : {1, 2}) {
++        const auto p = ta::VocalChain::preset(level);
++        for (const auto& band : p.tone) CHECK(band.kind == 0);
++    }
++    // STAGE tone: body up, box down, presence up (magnitudes of the cascade).
++    ta::fx::Cascade<ta::VocalChain::kToneBands> tone;
++    const auto p = ta::VocalChain::preset(3);
++    for (int i = 0; i < ta::VocalChain::kToneBands; ++i) {
++        const auto& b = p.tone[i];
++        tone.s[i] = b.kind == 1 ? ta::fx::Biquad::peak(kRate, b.hz, b.q, b.gainDb)
++                  : b.kind == 2 ? ta::fx::Biquad::lowShelf(kRate, b.hz, b.gainDb, b.q)
++                                : ta::fx::Biquad::highShelf(kRate, b.hz, b.gainDb, b.q);
++    }
++    const auto db = [&](double hz) { return 20 * std::log10(tone.magnitude(kRate, hz)); };
++    std::printf("  STAGE tone: 100 Hz %.1f, 320 Hz %.1f, 820 Hz %.1f, 2.4 kHz %.1f, 8 kHz %.1f dB\n",
++                db(100), db(320), db(820), db(2400), db(8000));
++    CHECK(db(100) < -3.0 && db(320) > 2.0 && db(820) < -1.5 && db(2400) > 2.0 && std::fabs(db(8000)) < 1.5);
++}
++
+ static void chain_tunes_pitch() {
+     const double target = 220.0, sung = target * std::pow(2.0, -30.0 / 1200.0);
+     for (int level : {1, 2}) {
+@@ -969,6 +1117,12 @@
+     chain_levels_match_across_gain();
+     std::printf("chain_reverb_tail_decays\n");
+     chain_reverb_tail_decays();
++    std::printf("stage_room\n");
++    stage_room();
++    std::printf("delay_only_in_mode3\n");
++    delay_only_in_mode3();
++    std::printf("chain_space_leaves_dry_path\n");
++    chain_space_leaves_dry_path();
+     std::printf("chain_tunes_pitch\n");
+     chain_tunes_pitch();
+     std::printf("chain_first_phrase_after_bleed\n");

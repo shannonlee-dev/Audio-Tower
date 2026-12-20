@@ -87,6 +87,68 @@ class FocusRingTests(unittest.TestCase):
         set_on(self.other, False, enabled=False, why="")
         self.assertTrue(stand_in.isHidden())
 
+    def test_every_ctrl_letter_the_controller_knows_comes_through_the_window(self):
+        """A real key press goes through the window's event filter to the controller: by the
+        letter, and (Korean input mode) by the Windows virtual key when the letter is hidden."""
+        from PySide6.QtGui import QKeyEvent
+
+        seen = []
+        self.root.bind("<Control-KeyPress>", lambda event: seen.append(event.keycode) or "break")
+        control = Qt.KeyboardModifier.ControlModifier
+        known = {"R": 82, "S": 83, "P": 80, "O": 79, "T": 84, "N": 78, "U": 85, "I": 73, "K": 75,
+                 "J": 74, "8": 56, "9": 57, "F": 70}  # ui.controller.on_control_shortcut's table
+        for letter, code in known.items():
+            seen.clear()
+            # As the keyboard sends it in English mode: the letter, and its virtual key.
+            press = QKeyEvent(QEvent.Type.KeyPress, getattr(Qt.Key, f"Key_{letter}"), control,
+                              0, code, 0, letter.lower())
+            self.assertTrue(QApplication.sendEvent(self.tab, press), letter)
+            # In Korean mode the IME hides the letter (ㄹ for F); only the virtual key is left.
+            hidden = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_unknown, control, 0, code, 0, "ㄹ")
+            self.assertTrue(QApplication.sendEvent(self.tab, hidden), letter)
+            self.assertEqual(seen, [code, code], letter)
+        # Ctrl+Shift and AltGr (Ctrl+Alt) letters are not these shortcuts.
+        seen.clear()
+        for mods in (control | Qt.KeyboardModifier.ShiftModifier, control | Qt.KeyboardModifier.AltModifier):
+            QApplication.sendEvent(self.tab, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F, mods, 0, 70, 0, "f"))
+        self.assertEqual(seen, [])
+
+    def test_alt_digits_reach_their_binding_by_the_digit_row_only(self):
+        """Alt+digit (the tune presets): by the digit row's virtual key, so the Korean IME
+        cannot hide it, or by the key itself when synthesized; not with Ctrl or Shift, and
+        not from the number pad (Windows' Alt character entry)."""
+        from PySide6.QtGui import QKeyEvent
+
+        seen = []
+        for n in (1, 7):
+            self.root.bind(f"<Alt-Key-{n}>", lambda event, n=n: seen.append(n) or "break")
+        alt = Qt.KeyboardModifier.AltModifier
+        press = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_7, alt, 0, 0x37, 0, "7")
+        self.assertTrue(QApplication.sendEvent(self.tab, press))
+        hidden = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_unknown, alt, 0, 0x31, 0, "")
+        self.assertTrue(QApplication.sendEvent(self.tab, hidden))
+        synthesized = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_1, alt, "1")
+        self.assertTrue(QApplication.sendEvent(self.tab, synthesized))
+        self.assertEqual(seen, [7, 1, 1])
+        for mods, code, key in ((alt | Qt.KeyboardModifier.ControlModifier, 0x31, Qt.Key.Key_1),
+                                (alt | Qt.KeyboardModifier.ShiftModifier, 0x31, Qt.Key.Key_1),
+                                (alt | Qt.KeyboardModifier.KeypadModifier, 0x61, Qt.Key.Key_1),
+                                (alt, 0x32, Qt.Key.Key_2)):  # bound to nothing
+            QApplication.sendEvent(self.tab, QKeyEvent(QEvent.Type.KeyPress, key, mods, 0, code, 0, ""))
+        self.assertEqual(seen, [7, 1, 1])
+
+    def test_enter_presses_a_button_moved_onto_as_space_does(self):
+        from PySide6.QtTest import QTest
+
+        from audio_tower.qtui import kit
+
+        pressed = []
+        button = kit.press_on_enter(kit.pill("되돌리기", lambda: pressed.append(1), parent=self.root))
+        QTest.keyClick(button, Qt.Key.Key_Return)
+        QTest.keyClick(button, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
+        QTest.keyClick(button, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(pressed, [1, 1])
+
     def test_a_mouse_press_puts_the_keyboard_ring_away(self):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QMouseEvent
@@ -253,6 +315,26 @@ class IdleKnobTests(unittest.TestCase):
                          theme.CHEVRON.read_text(encoding="utf-8"))
         self.assertIn(f'QComboBox::down-arrow:disabled {{ image: url("{path.as_posix()}"); }}',
                       theme.stylesheet())
+
+    def test_disabled_buttons_keep_their_box_on_a_card(self):
+        from audio_tower.qtui import theme
+
+        # One recipe for push and popup buttons (the presets draw the same alphas): white at
+        # a low alpha, so the box dims relative to its surface and never melts into a card.
+        off = (f"background: {theme.rgba(theme.WHITE, theme.DISABLED_FILL)}; "
+               f"border-color: {theme.rgba(theme.WHITE, theme.DISABLED_EDGE)};")
+        sheet = theme.stylesheet()
+        for rule in ("QPushButton:disabled", 'QPushButton[on="true"]:disabled', "QComboBox:disabled"):
+            self.assertIn(f"{rule} {{ color: {theme.FAINT}; {off} }}", sheet)
+
+        def level(alpha, ground):
+            return int(theme.mix(ground, theme.WHITE, alpha)[1:3], 16)
+
+        card, raised = int(theme.CARD[1:3], 16), int(theme.RAISED[1:3], 16)
+        fill, edge = level(theme.DISABLED_FILL, theme.CARD), level(theme.DISABLED_EDGE, theme.CARD)
+        self.assertLess(card, fill)        # a step over the card ...
+        self.assertLess(fill, raised)      # ... and under the control at rest
+        self.assertGreaterEqual(edge - card, 12)  # the edge reads, as a card's EDGE on BG
 
 
 @unittest.skipIf(QApplication is None, "PySide6 required")
@@ -490,7 +572,11 @@ class MotionTests(unittest.TestCase):
         sheet.add("취소", None)
         sheet.add("아니요", False)
         sheet.add("예", True, primary=True)
-        self.assertEqual(order(sheet), ["자세히", "취소", "아니요", "예"])
+        self.assertEqual(order(sheet), ["자세히 보기", "취소", "아니요", "예"])
+        width = sheet.more.width()
+        sheet._toggle_detail()  # the label names the way back; the button keeps its box
+        self.assertEqual(sheet.more.text(), "간단히 보기")
+        self.assertEqual(sheet.more.width(), width)
 
     def test_a_delete_question_defaults_to_no_on_the_right(self):
         from PySide6.QtCore import QTimer
@@ -528,3 +614,32 @@ class MotionTests(unittest.TestCase):
         QTimer.singleShot(50, lambda: answer(Qt.Key.Key_Return))
         self.assertIs(messagebox.askyesno("확인", "계속할까요?", parent=self.window), True)
         self.assertEqual(seen[-1], [("아니요", False), ("예", True)])
+
+
+@unittest.skipIf(QApplication is None, "PySide6 required")
+class HushTests(unittest.TestCase):
+    """A part that waits on a missing device dims into the ground, reads at full while
+    pointed at, and comes back whole (no effect left on it) once the device is there."""
+
+    def test_dims_lifts_while_pointed_at_and_comes_back(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QEnterEvent
+
+        from audio_tower.qtui.kit import Hush
+
+        QApplication.instance() or QApplication([])
+        part = QWidget()
+        self.addCleanup(part.deleteLater)
+        hush = Hush(part)
+        self.assertFalse(hush.effect.isEnabled())  # at full it costs nothing
+        hush.hold(True)  # not on screen: at once, as without motion
+        self.assertTrue(hush.effect.isEnabled())
+        self.assertAlmostEqual(hush.effect.opacity(), Hush.LEVEL)
+        at = QPointF(4, 4)
+        QApplication.sendEvent(part, QEnterEvent(at, at, at))
+        self.assertFalse(hush.effect.isEnabled())
+        QApplication.sendEvent(part, QEvent(QEvent.Type.Leave))
+        self.assertAlmostEqual(hush.effect.opacity(), Hush.LEVEL)
+        hush.hold(False)
+        self.assertFalse(hush.effect.isEnabled())
+        self.assertEqual(hush.effect.opacity(), 1.0)

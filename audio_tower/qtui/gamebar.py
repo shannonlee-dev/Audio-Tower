@@ -22,6 +22,7 @@ from ..ui.routing import (
 from . import theme
 from .app_mixer import (
     INSET,
+    LEAD,
     Code,
     Elided,
     Glyph,
@@ -33,7 +34,7 @@ from .app_mixer import (
     settings_page,
     tag,
 )
-from .kit import Combo, Group, Switch, pill
+from .kit import Combo, Group, Marks, Switch, hand_keyboard, pill
 
 PAGE_STYLE = f"""
 QLabel#Key {{
@@ -60,6 +61,8 @@ CONTROL_WIDTH = 300  # the condition popups, one width so their left edges line 
 # The guide's note while a Windows capture switch keeps the picks out of the video.
 AUDIO_NOTE = "Windows 캡처에서 소리가 꺼져 있어 영상에 소리가 담기지 않습니다."
 MIC_NOTE = "Windows 캡처에서 마이크가 꺼져 있어 녹화 마이크 소리가 담기지 않습니다."
+# 내 목소리's line while 녹화 마이크 is 꺼짐: the row follows that pick.
+VOICE_FOLLOWS = "녹화 마이크 설정을 따릅니다."
 
 
 def saved_text(audio, mic):
@@ -122,7 +125,7 @@ class GameBar:
         group = Group()
 
         def choice(title, values):
-            _row, line = group_line(group)
+            row, line = group_line(group)
             line.addWidget(Text(title), 1)
             box = Combo()
             box.setAccessibleName(title)
@@ -131,6 +134,7 @@ class GameBar:
             box.setFixedWidth(CONTROL_WIDTH)
             box.bind("<<ComboboxSelected>>", lambda _: self.update())
             line.addWidget(box)
+            box.row = row  # where F1's guide marks it (Console.land)
             return box
 
         self.mode = choice("녹음할 오디오", ("게임", "모두 (다른 앱과 시스템 포함)", "없음 (무음 영상)"))
@@ -147,15 +151,17 @@ class GameBar:
         section(column, "영상에 들어갈 소리")
         group = Group()
         self.rows = []
+        self.source_rows = []  # the row widgets, as SOURCES orders them
         self.line_badges, self.marks = {}, {}
         for index, (title, mark, color) in enumerate(SOURCES):
             if len(mark) == 1:
-                lead = Code(mark, color, name=title)
+                lead = Code(mark, color, LEAD, title)
                 self.line_badges[index] = lead
             else:
                 lead = Glyph(mark, color, name=title)
                 self.marks[index] = lead
-            _row, line = group_line(group, lead)
+            source_row, line = group_line(group, lead)
+            self.source_rows.append(source_row)
             name = Text(title)
             name.setFixedWidth(108)
             line.addWidget(name)
@@ -223,13 +229,13 @@ class GameBar:
         self.send_badge = Code("M", theme.VIRTUAL, 20, "가상 마이크로 가는 소리")
         section(column, "가상 마이크로 보내는 소리", self.map_button, lead=self.send_badge)
         group = Group()
-        self.voice_code = Code("V", theme.VOICE, name="내 목소리")
+        self.voice_code = Code("V", theme.VOICE, LEAD, "내 목소리")
         _row, line = group_line(group, self.voice_code)
         line.addWidget(Text("내 목소리"), 1)
         self.voice = Switch(action=self.toggle_voice, label_left=False)
         self.voice.setAccessibleName("내 목소리를 가상 마이크로 보내기")
         line.addWidget(self.voice)
-        self.chrome_code = Code("C", theme.CHROME, name="Chrome")
+        self.chrome_code = Code("C", theme.CHROME, LEAD, "Chrome")
         _row, line = group_line(group, self.chrome_code)
         # Named as the 소리 길 card names the same switch (desk.toggle_share).
         line.addWidget(Text("Chrome 공유"), 1)
@@ -267,6 +273,19 @@ class GameBar:
             line.addWidget(keycaps(keys))
         column.addWidget(group)
         column.addStretch(1)
+        # What F1's guide points at, marked as a scene's load marks 소리 길 (land).
+        self.flash = Marks(self.frame)
+
+    def land(self, keyed=False):
+        """F1's 녹화에 팀원 목소리가 안 담겨요 opened this page: 팀원 목소리 출처 and the 팀원
+        목소리 row it decides are marked in apps blue (팀원 목소리's colour on this page), so
+        the eye lands on them; chosen from the keyboard, the popup takes the keyboard."""
+        team = self.source_rows[1]
+        self.scroller.ensureWidgetVisible(team, 0, 24)
+        self.scroller.ensureWidgetVisible(self.chat.row, 0, 24)
+        self.flash.play({(self.chat.row, None): theme.CHROME, (team, None): theme.CHROME})
+        if keyed:
+            hand_keyboard(self.chat)
 
     @staticmethod
     def _tag(label, text, role="chrome"):
@@ -338,8 +357,8 @@ class GameBar:
             self._tag(state, label, color)
             if index == 2 and mic == "off" and label == "제외" and not off:
                 # The guide line under the rows says the mic pick (녹화 마이크: 꺼짐) and the
-                # 제외 tag carries it: the row adds no restatement.
-                detail = ""
+                # 제외 tag carries it: the row says where that comes from, not the pick again.
+                detail = VOICE_FOLLOWS
             reason.configure(text=detail)
             # A code or glyph is tinted while its sound is (or may be) in the video, grey
             # when it is left out or not known; a screen reader hears the tag's words.

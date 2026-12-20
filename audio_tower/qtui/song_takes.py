@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from ..core.takes import companions, has_backing, scan_recordings, take_processing
 from ..ui.dialogs import messagebox
 from . import theme
-from .dialogs import explain
+from .dialogs import explain, output_action
 from .kit import focus_ring, key_focus, pill, separator
 from .mixer import MixerWindow
 from .theme import CARD, CHROME, FAINT, QUIET, TEXT, VOICE, WHITE, polish, rgba
@@ -288,24 +288,18 @@ class SongTakes:
         self.on_deleted = lambda path: None
         self.audio = None  # the sound card for the mixer (set by the app)
         self.mixer = None  # the open MixerWindow
+        # Opens where the Windows output is picked (set by the app; None off Windows): takes
+        # and mixes play through it, so a failed playback offers it beside 확인.
+        self.choose_output = None
         outer = QVBoxLayout(self.frame)
-        outer.setContentsMargins(px(14), px(14), px(14), px(14))
+        outer.setContentsMargins(px(14), px(12), px(14), px(14))
         outer.setSpacing(0)
-        head = QHBoxLayout()
-        head.setContentsMargins(px(4), 0, 0, 0)
-        head.setSpacing(px(10))
-        title = QLabel("테이크")
-        polish(title, kind="title")
-        head.addWidget(title)
+        # The count and 폴더 go on the 테이크 header over the card (the studio places them,
+        # as its other blocks' headers).
         self.count = QLabel("")
         polish(self.count, tone="quiet", kind="small")
-        head.addWidget(self.count, 0, Qt.AlignmentFlag.AlignBaseline)
-        head.addStretch(1)
         self.folder_button = pill("폴더")
         self.folder_button.setToolTip("테이크 폴더 열기 (Ctrl+O)")
-        head.addWidget(self.folder_button)
-        outer.addLayout(head)
-        outer.addSpacing(px(8))
         # The list's column names, a Mac table's header: over the list only while it shows.
         self.columns = QWidget()
         names = QHBoxLayout(self.columns)
@@ -319,7 +313,8 @@ class SongTakes:
             names.addWidget(label)
         names.addStretch(1)
         outer.addWidget(self.columns)
-        outer.addWidget(separator())
+        self.columns_rule = separator()  # under the column names, shown and hidden with them
+        outer.addWidget(self.columns_rule)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -332,7 +327,10 @@ class SongTakes:
         self.rows_layout.setSpacing(px(1))
         self.scroll.setWidget(self.rows)
         self.scroll.verticalScrollBar().valueChanged.connect(self._scroll)
-        self.scroll.viewport().setStyleSheet(f"background: {CARD};")
+        # Scoped to the viewport itself: a bare rule would reach every label in the rows and
+        # paint CARD over a playing (or hovered) row's tint, between its cells.
+        self.scroll.viewport().setObjectName("TakeViewport")
+        self.scroll.viewport().setStyleSheet(f"QWidget#TakeViewport {{ background: {CARD}; }}")
         outer.addWidget(self.scroll, 1)
         # The empty list, in the list's place: what will be here and the way to the first
         # take, centred. Built once and kept: the studio's record action holds its button.
@@ -454,6 +452,7 @@ class SongTakes:
         self.empty.setVisible(not total)
         self.scroll.setVisible(bool(total))
         self.columns.setVisible(bool(total))
+        self.columns_rule.setVisible(bool(total))
         if not total:
             return
         self.scroll.verticalScrollBar().setValue(0)
@@ -517,7 +516,8 @@ class SongTakes:
             self.desktop.play_file(record.path)
         except (OSError, RuntimeError) as exc:
             text, detail = explain(exc, "출력 장치를 확인하고 다시 재생하세요.")
-            messagebox.showerror("재생 실패", text, parent=self.frame, detail=detail)
+            messagebox.showerror("재생 실패", text, parent=self.frame, detail=detail,
+                                 action=output_action(self.choose_output))
             return
         self._set_playing(record.path)
         self._cancel_timer()
@@ -552,6 +552,7 @@ class SongTakes:
             text, detail = explain(exc, "테이크와 MR 파일이 그대로 있는지 확인하세요.")
             messagebox.showerror("믹스 열기 실패", text, parent=self.frame, detail=detail)
             return
+        mixer.choose_output = self.choose_output
         mixer.on_exported = lambda exported: self.refresh()
         mixer.on_closed = lambda: setattr(self, "mixer", None)
         self.mixer = mixer

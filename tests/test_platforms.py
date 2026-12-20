@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(mac.desktop, 'desktop_fo
     root.resize(1180, 760)
     app.processEvents()
     row = studio.view.listen_row
-    buttons = list(studio.view.listen_buttons.values())
+    buttons = list(studio.view.preset_buttons.values())
     assert all(row.rect().contains(b.geometry()) for b in buttons)
     assert not any(a.geometry().intersects(b.geometry()) for i, a in enumerate(buttons) for b in buttons[i + 1:])
     assert studio.console is None and not studio.native_audio

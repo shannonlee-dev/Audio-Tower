@@ -42,6 +42,12 @@ AMBER = "#ffd60a"    # needs attention (not an error): systemYellow, apart from 
 
 # Dark ink on a coloured or paper fill: white on these hues falls under 4.5:1.
 INK = "#111113"
+# A disabled push, popup or preset button: white at a low alpha, so it dims relative to the
+# surface it sits on and its box never vanishes into a card. On CARD the fill is one step
+# under RAISED (#323234 against #3a3a3c) and the 1px edge stays visible (#3c3c3e); on the
+# window ground the same alphas read as #232325 and #2c2c2e.
+DISABLED_FILL = .03
+DISABLED_EDGE = .075
 
 # Apple's keyboard focus ring: the accent at half strength around the focused control.
 FOCUS = "#0a84ff"
@@ -193,11 +199,11 @@ QPushButton:pressed {{ background: {PRESSED}; }}
 QPushButton[keyfocus="true"] {{
   border: 3px solid {FOCUS_RING}; padding: 0 {px(10)}; min-height: {px(22)}; max-height: {px(22)};
 }}
-QPushButton:disabled {{ color: {FAINT}; background: {mix(RAISED, BG, .55)}; border-color: {mix(HOVER, BG, .55)}; }}
+QPushButton:disabled {{ color: {FAINT}; background: {rgba(WHITE, DISABLED_FILL)}; border-color: {rgba(WHITE, DISABLED_EDGE)}; }}
 {roles}
 QPushButton[on="true"][role="paper"] {{ background: {TEXT}; border-color: {TEXT}; color: {INK}; font-weight: 600; }}
 QPushButton[on="true"][role="paper"]:hover {{ background: {WHITE}; }}
-QPushButton[on="true"]:disabled {{ color: {FAINT}; background: {mix(RAISED, BG, .55)}; border-color: {mix(HOVER, BG, .55)}; }}
+QPushButton[on="true"]:disabled {{ color: {FAINT}; background: {rgba(WHITE, DISABLED_FILL)}; border-color: {rgba(WHITE, DISABLED_EDGE)}; }}
 QPushButton[quiet="true"] {{ color: {QUIET}; }}
 QPushButton[quiet="true"]:hover {{ color: {TEXT}; }}
 QPushButton[danger="true"] {{ color: {RED}; }}
@@ -223,6 +229,7 @@ QPushButton[segment="true"][keyfocus="true"] {{
 }}
 /* Drawn in code (shell.SideItem, shell.HelpButton): the stylesheet only keeps their size. */
 QPushButton#SideItem {{ background: transparent; border: 0; padding: 0; min-height: 30px; max-height: 30px; }}
+QPushButton#SideItem[compact="true"] {{ min-height: 56px; max-height: 56px; }}
 QPushButton#Help {{ background: transparent; border: 0; padding: 0; min-height: 28px; max-height: 28px; }}
 
 QComboBox {{
@@ -231,7 +238,7 @@ QComboBox {{
 }}
 QComboBox:hover {{ background: {HOVER}; }}
 QComboBox[keyfocus="true"] {{ border: 3px solid {FOCUS_RING}; padding: 0 {px(26)} 0 {px(8)}; }}
-QComboBox:disabled {{ color: {FAINT}; background: {mix(RAISED, BG, .55)}; border-color: {mix(HOVER, BG, .55)}; }}
+QComboBox:disabled {{ color: {FAINT}; background: {rgba(WHITE, DISABLED_FILL)}; border-color: {rgba(WHITE, DISABLED_EDGE)}; }}
 QComboBox::drop-down {{ border: 0; width: {px(24)}; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: url("{chevron}"); width: {px(12)}; height: {px(12)}; }}
 QComboBox::down-arrow:disabled {{ image: url("{chevron_off}"); }}
@@ -296,6 +303,11 @@ QMenu {{ background: {CARD}; border: 1px solid {HOVER}; border-radius: {px(8)}; 
 QMenu::item {{ padding: {px(5)} {px(14)}; border-radius: {px(5)}; }}
 QMenu::item:selected {{ background: {rgba(WHITE, .12)}; color: {WHITE}; }}
 QMenu::separator {{ height: 1px; background: {LINE}; margin: {px(5)} {px(8)}; }}
+/* The 장면 menu's two-line rows (shell.SceneRow) keep a check column; its one-line rows
+   start their words on the same edge. */
+QMenu#SceneMenu::item {{ padding: {px(5)} {px(14)} {px(5)} {px(27)}; }}
+/* A line that is not a choice (비어 있음, why the scenes are off): secondary, as a Mac menu greys it. */
+QMenu#SceneMenu::item:disabled {{ color: {QUIET}; }}
 QLineEdit {{
   background: {rgba(WHITE, .06)}; border: 1px solid {HOVER}; border-radius: {r};
   padding: {px(4)} {px(8)};

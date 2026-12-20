@@ -24,6 +24,10 @@ class StereoSend:
         self.gain = 0.35
         self.peak = 0.0
         self.failed = False
+        # 키 찾기 hears Chrome through the share while it runs (the DLL has one loopback):
+        # a callable given each block as captured, before the share's gain. It must be cheap
+        # (a deque append): it runs in the audio callback.
+        self.tap = None
 
     @property
     def active(self):
@@ -53,6 +57,9 @@ class StereoSend:
     def _render(self, out, frames, _time, _status):
         try:
             data = self.capture.read(frames)
+            tap = self.tap
+            if tap is not None and data:
+                tap(data)
             data = audioop.mul(data, 2, self.gain)
             self.peak = audioop.max(data, 2) / 32768
             out[:] = data.ljust(frames * 4, b"\0")

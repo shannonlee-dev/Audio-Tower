@@ -81,14 +81,21 @@ ENGINE_DETAIL = "불러오지 못한 파일: ta_tune.dll"
 # One sentence per cause, shared by every page that says it (소리 길's warning line, studio,
 # 녹화 소리, tooltips); cards keep their short states (VB-CABLE 없음, 출력 장치 없음).
 # VB-CABLE has one recovery everywhere: its install guide (the 가상 마이크 card's button, the
-# button on 녹화 소리), then a new start of the app, because the
-# audio driver's device list is read once at start and F5 does not find a new cable.
-NO_CABLE = "VB-CABLE을 찾지 못했습니다. 설치 안내를 따른 뒤 앱을 다시 여세요."
+# button on 녹화 소리). The app watches Windows' device list and reads the cable in as soon as
+# it appears there (or on F5), so the app need not start again (Console.find_cable).
+NO_CABLE = "VB-CABLE을 찾지 못했습니다. 설치 안내를 따르면 앱이 알아서 찾습니다."
 NO_MIC = "마이크를 찾지 못했습니다. 연결한 뒤 F5 또는 새로고침을 누르세요."
 NO_OUTPUT = "출력 장치를 찾지 못했습니다. 이어폰이나 스피커를 연결한 뒤 F5 또는 새로고침을 누르세요."
 NO_EARPHONES = "이어폰이나 스피커를 찾지 못했습니다. 연결한 뒤 F5 또는 새로고침을 누르세요."
 NO_CABLE_INPUT = "출력 목록에 CABLE Input이 없습니다. VB-CABLE 연결을 확인하고 F5 또는 새로고침을 누르세요."
 NO_TUNE_OUTPUT = "출력 장치가 있어야 튠을 켤 수 있습니다. 위 출력부터 연결하세요."
+# My voice on a device Windows reports as speakers (EndpointFormFactor Speakers) can reach
+# the mic again and howl: 듣는 장치's row says so as its 목소리 switch is about to be pressed.
+# Only that report counts; a monitor or a line out may be speakers or a headphone jack, and
+# Windows cannot tell, so nothing is said there.
+FEEDBACK = "켜면 하울링이 날 수 있음"
+FEEDBACK_WHY = ("Windows가 이 장치를 스피커로 알립니다. 마이크가 여기서 나는 내 목소리를 다시 들으면 "
+                "하울링이 날 수 있습니다. 이어폰으로 듣거나 스피커 음량을 낮추세요.")
 # The cause behind each reason, so a page says one cause once (see Console.render).
 CAUSE = {NO_ENGINE: "engine", NO_CABLE: "cable", NO_CABLE_INPUT: "cable", NO_MIC: "mic",
          NO_OUTPUT: "output", NO_EARPHONES: "output", NO_TUNE_OUTPUT: "output"}
@@ -167,6 +174,11 @@ def toward(word: str) -> str:
     return "으로" if word.lower().endswith(("m", "n", "ng")) else "로"
 
 
+def also(word: str) -> str:
+    """과 or 와 after a word, read as subject() reads it (JBL Tour Pro 3과, MiniFuse 1 Start와)."""
+    return "과" if subject(word) == "이" else "와"
+
+
 def listeners_name(receivers) -> str:
     """The apps that opened the virtual mic, as one name: Discord, Discord 외 1개 앱."""
     if not receivers:
@@ -183,6 +195,22 @@ class Part:
     voice: bool = False
     chrome: bool = False
     tone: str = "quiet"  # the detail's: amber when the owner has a setting to check
+    # Who listens, as the band's label in both its heights and every state: the app that has
+    # the virtual mic open (Discord), the device that plays (JBL Tour Pro 3), 녹화. title is
+    # the same as a sentence (Discord가 듣는 소리), for a screen reader and the tooltip.
+    listener: str = ""
+
+
+# A part's listener while there is none to name: the virtual mic with no app on it, no
+# output device.
+NO_LISTENER = ("가상 마이크", "듣는 장치", "녹화")
+
+
+def devices_name(names) -> str:
+    """Devices that hear the same, as one label: JBL Tour Pro 3, JBL Tour Pro 3 외 1개."""
+    if not names:
+        return ""
+    return names[0] + (f" 외 {len(names) - 1}개" if len(names) > 1 else "")
 
 
 def send_part(receivers, available, muted, voice, chrome, direct=False, tune="") -> Part:
@@ -191,11 +219,14 @@ def send_part(receivers, available, muted, voice, chrome, direct=False, tune="")
     my voice passes through ("" when it is not tuned)."""
     who = listeners_name(receivers)
     title = f"{who}{subject(who)} 듣는 소리" if who else "가상 마이크로 가는 소리"
+    listener = who or NO_LISTENER[0]
     if not available:
-        return Part(title, "보내는 소리 없음", "VB-CABLE이 없어 가상 마이크를 쓸 수 없습니다.")
+        # Why is the 가상 마이크 card's to say (VB-CABLE 없음 and its install guide), once.
+        return Part(title, "보내는 소리 없음", "", listener=listener)
     chrome = chrome or direct
     if muted and (voice or chrome):
-        return Part(title, "들리는 소리 없음", "Windows에서 CABLE Output이 음소거되어 있습니다.")
+        return Part(title, "들리는 소리 없음", "Windows에서 CABLE Output이 음소거되어 있습니다.",
+                    listener=listener)
     named = "내 목소리" + (f", 튠 {tune}" if tune else "")
     if voice and chrome:
         main = f"내 목소리({tune})와 Chrome" if tune else "내 목소리와 Chrome"
@@ -210,29 +241,77 @@ def send_part(receivers, available, muted, voice, chrome, direct=False, tune="")
         detail = "Chrome이 가상 마이크로 직접 재생합니다. 공유를 꺼도 들어갑니다."
     elif (voice or chrome) and receivers is not None and not receivers:
         detail = "가상 마이크를 연 앱이 없어 지금은 아무도 듣지 않습니다."
-    return Part(title, main, detail, voice, chrome)
+    return Part(title, main, detail, voice, chrome, listener=listener)
 
 
-def listen_part(device, voice, apps, preview=False, muted=False, receivers=None) -> Part:
-    """What I hear on my output device. device: its name as the cards show it ("" when
-    there is none); voice: my voice arrives there; apps: the apps playing there, by name."""
-    if not device:
-        return Part("듣는 장치 없음", "들리는 소리 없음", "출력 장치를 찾지 못했습니다.")
-    title = f"{device}{toward(device)} 듣는 소리"
+@dataclass(frozen=True)
+class Heard:
+    """What one output device plays of the summary's sounds: my voice, the apps playing
+    there (by name) and the final listen (가상 마이크로 가는 소리)."""
+    device: str
+    voice: bool = False
+    apps: tuple = ()
+    preview: bool = False
+
+    def words(self) -> list:
+        return ((["내 목소리"] if self.voice else []) + list(self.apps)
+                + (["가상 마이크로 가는 소리"] if self.preview else []))
+
+
+def listen_part(device, voice=False, apps=(), preview=False, muted=False, receivers=None) -> Part:
+    """What I hear on my output devices. device: one name as the cards show it ("" when
+    there is none), or a list: names (each hears voice, apps and preview alike), or Heard,
+    one per device my voice (or the final listen) is heard on, the sounding one first.
+
+    Devices that hear the same are one title (JBL Tour Pro 3과 MiniFuse 1 Start로). When
+    they differ, the part is titled by the first (where the apps play) and says what it
+    hears; the detail line names what each other device hears, so no device is said to
+    play a sound it does not."""
+    items = [device] if isinstance(device, str) else list(device)
+    heard = [d if isinstance(d, Heard) else Heard(d, voice, tuple(apps), preview)
+             for d in items]
+    heard = [d for d in heard if d.device]
+    if not heard:
+        # Only its own state, what is heard: the warning line above the board names the
+        # missing device and what to connect, and the 듣는 장치 card keeps its row with 새로고침.
+        return Part("듣는 소리", "들리는 소리 없음", "", listener=NO_LISTENER[1])
+    groups = {}  # what is heard -> the devices hearing it, in the given order
+    for d in heard:
+        groups.setdefault(tuple(d.words()), []).append(d)
+    (words, lead), *others = groups.items()
+    names = [d.device for d in lead]
+    first, last = names[0], names[-1]
+    both = f"{first}{also(first)} {last}" if len(names) > 1 else first
+    title = f"{both}{toward(last)} 듣는 소리"
+    listener = devices_name(names)
     if muted:
-        return Part(title, "들리는 소리 없음", "Windows에서 이 장치가 음소거되어 있습니다.")
-    parts = (["내 목소리"] if voice else []) + list(apps)
-    if preview:
-        parts.append("가상 마이크로 가는 소리")
-    main = ", ".join(parts) or "들리는 소리 없음"
-    if preview:
+        return Part(title, "들리는 소리 없음", "Windows에서 이 장치가 음소거되어 있습니다.",
+                    listener=listener)
+    main = ", ".join(words) or "들리는 소리 없음"
+    chrome = any("Chrome" in d.apps for d in lead)
+    voiced = any(d.voice for d in lead)
+    if others:
+        detail = " ".join(_also_heard([d.device for d in group], list(rest))
+                          for rest, group in others)
+        return Part(title, main, detail, voiced, chrome, listener=listener)
+    if lead[0].preview:
         who = listeners_name(receivers) or "가상 마이크"
         detail = f"최종 입력 듣기가 켜져 있어 {who}에 가는 소리도 함께 듣습니다."
-    elif voice:
+    elif voiced:
         detail = "내 목소리를 튠을 거쳐 바로 듣습니다."
     else:
         detail = "내 목소리는 듣지 않습니다."
-    return Part(title, main, detail, voice, "Chrome" in apps)
+    return Part(title, main, detail, voiced, chrome, listener=listener)
+
+
+def _also_heard(devices, words) -> str:
+    """One sentence for devices that hear something else than the part's title device:
+    MiniFuse 1 Start에서는 내 목소리만 듣습니다."""
+    where = f"{devices[0]}{also(devices[0])} {devices[-1]}" if len(devices) > 1 else devices[0]
+    if not words:
+        return f"{where}에서는 아무 소리도 듣지 않습니다."
+    what = ", ".join(words)
+    return f"{where}에서는 {what}{'만' if len(words) == 1 else obj(what)} 듣습니다."
 
 
 RECORD_ROWS = ("게임 소리", "팀원 목소리", "내 목소리", "Chrome", "다른 앱과 알림")
@@ -288,4 +367,4 @@ def record_part(rows, audio, mic, off="") -> Part:
     elif maybe:
         basis = f"{', '.join(maybe)}도 담길 수 있습니다. " + basis
     return Part("녹화에 담길 소리", main, basis, tags["내 목소리"] == "포함", tags["Chrome"] == "포함",
-                "amber" if off else "quiet")
+                "amber" if off else "quiet", listener=NO_LISTENER[2])

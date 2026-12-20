@@ -65,6 +65,33 @@ class BoardTests(unittest.TestCase):
         self.board.resize(1400, self.board.height())
         self.addCleanup(self.board.deleteLater)
 
+    def test_hush_dims_cards_and_their_off_connectors_never_a_running_one(self):
+        from PySide6.QtWidgets import QWidget
+
+        from audio_tower.qtui.kit import Hush
+        from audio_tower.qtui.paths import COLUMNS, Segment
+
+        b = self.board
+        for key in (k for column in COLUMNS for k in column):
+            b.put(key, QWidget())
+        b.hush({"tune", "virtual"})
+        self.assertEqual({k for k, h in b.hushes.items() if h.quiet}, {"tune", "virtual"})
+        self.assertAlmostEqual(b.quiet.value, Hush.LEVEL)
+        off = Segment("voice", "tune", self.VOICE, False, "mic")
+        running = Segment("chrome", "virtual", self.VIRTUAL, True, "share")
+        listen = Segment("virtual", "lane0", self.LISTEN, False, "preview")
+        elsewhere = Segment("chrome", "windows", self.CHROME, False, "chrome")
+        self.assertTrue(b.is_hushed(off))
+        self.assertTrue(b.is_hushed(listen))
+        self.assertFalse(b.is_hushed(running))  # a sound that really runs stays lit
+        self.assertFalse(b.is_hushed(elsewhere))
+        # A device row dims with its 듣는 장치.
+        b.hush({"outputs"})
+        self.assertTrue(b.is_hushed(Segment("windows", "lane0", self.CHROME, False, "win0")))
+        b.hush(set())
+        self.assertFalse(any(h.quiet for h in b.hushes.values()))
+        self.assertFalse(b.is_hushed(off))
+
     def test_cards_name_both_sides_of_the_interface_and_the_live_boost(self):
         b = self.board
         local = "Main Left/Right(2- MiniFuse 1 Start)"
@@ -167,8 +194,9 @@ class BoardTests(unittest.TestCase):
                routes({}, None), devices={}, default_output=None, missing_output=True)
         spot = b.spot("lane0")
         self.assertEqual((spot.title, spot.detail, spot.missing), ("출력 장치 없음", "연결 필요", True))
-        self.assertEqual(b.spot("lane1").detail, "다른 출력 장치 없음")
-        self.assertEqual(b.spot("virtual").title, "VB-CABLE 없음")
+        self.assertEqual(b.spot("lane1").detail, "")  # said once, on the first row
+        # The card keeps its name; its status line says VB-CABLE is not there.
+        self.assertEqual((b.spot("virtual").title, b.spot("virtual").note), ("가상 마이크", "VB-CABLE 없음"))
         self.assertTrue(b.spot("virtual").missing)
         self.assertFalse(b.between("tune", "lane0"))  # no line to a device that is not there
 
@@ -181,13 +209,13 @@ class BoardTests(unittest.TestCase):
                    -25.0, -30.0, .2, routes({}, "Headphones"), True, tuned=tuned)
             return b.spot("tune")
 
-        spot = draw(True, "VER1 스냅")
-        self.assertEqual((spot.title, spot.detail), ("튠", "VER1 스냅"))
+        spot = draw(True, "스냅 VER1")
+        self.assertEqual((spot.title, spot.detail), ("튠", "스냅 VER1"))
         self.assertIn("tune", b.active)
         boxes = b.boxes
         self.assertLess(boxes["voice"].x(), boxes["tune"].x())  # voice -> tune, left to right
         self.assertLess(boxes["tune"].x(), boxes["lane0"].x())
-        for label in ("VER5 그립", "VER7 글라이드", "VER9 클린"):
+        for label in ("자연 VER2", "그립 VER5", "글라이드 VER7", "플로우 VER9"):
             self.assertEqual(draw(True, label).detail, label)
         self.assertEqual(draw(False, "원음").detail, "원음")
         self.assertNotIn("tune", b.active)
@@ -505,6 +533,36 @@ class BoardTests(unittest.TestCase):
                 self.assertIsNone(lines[0].key)  # not a switch: the app plays there itself
                 self.assertIn("windows", b.active)
 
+    def test_the_virtual_mic_reads_what_goes_into_cable_input(self):
+        """The volume host's CABLE Input reading first, else Windows' own meter on CABLE Input
+        (0 is silence); with neither, no number at all, and the card says it cannot read."""
+        from audio_tower.qtui.paths import Level
+
+        b = self.board
+        for virtual_db, cable_peak, want in ((-22.0, .5, -22.0), (None, .1, -20.0),
+                                             (None, 0.0, -100.0), (None, None, None)):
+            b.draw("Mic", "USB", True, True, False, .1, 0, cable_peak, True, "", -18,
+                   virtual_db, 0, routes({"Receivers": ["Discord"]}, "USB"))
+            spot = b.spots["virtual"]
+            self.assertTrue(spot.on)
+            if want is None:
+                self.assertIsNone(spot.db)
+            else:
+                self.assertAlmostEqual(spot.db, want, places=3)
+        level = Level("가상 마이크 레벨")
+        self.addCleanup(level.deleteLater)
+        level.set_reading(-21.2, "목소리", self.VIRTUAL, True, unread="레벨 읽을 수 없음")
+        self.assertEqual(level.number.text(), "-21")
+        self.assertFalse(level.unit.isHidden())
+        height = level.number.height(), level.sizeHint().height()
+        level.set_reading(None, "CABLE Output", self.VIRTUAL, True, unread="레벨 읽을 수 없음")
+        self.assertEqual(level.number.text(), "레벨 읽을 수 없음")
+        self.assertEqual(level.number.property("tone"), "quiet")
+        self.assertTrue(level.unit.isHidden())
+        self.assertEqual((level.number.height(), level.sizeHint().height()), height)
+        level.set_reading(None, "송출 대기", None, False)
+        self.assertEqual(level.number.text(), "—")
+
     def test_disconnected_cable_clears_sends_preview_and_clicks(self):
         b = self.board
         for width in (1400, 1144):
@@ -585,12 +643,15 @@ class BoardTests(unittest.TestCase):
                "", -22, -24, 0, routes({"Receivers": ["Discord"]}, "USB"))
         spot = b.spot("virtual")
         self.assertTrue(spot.missing)
-        self.assertEqual((spot.title, spot.detail), ("VB-CABLE 없음", "설치 필요"))
-        # No listeners line, no send target to aim at: the warning line names the cause.
-        self.assertEqual((spot.note, spot.target, spot.db), ("", "", None))
+        # The title keeps the card's name and the status line says it; the ring has nothing
+        # to read, so no second word under it.
+        self.assertEqual((spot.title, spot.detail, spot.note), ("가상 마이크", "", "VB-CABLE 없음"))
+        # No listeners, no send target to aim at.
+        self.assertEqual((spot.target, spot.db), ("", None))
         self.assertNotIn("receivers", b.active)
-        self.assertEqual(b.segment("virtual").label, "")  # not 송출 꺼짐: it cannot be sent
-        self.assertEqual(b.segment("share").label, "")
+        # Not 송출 꺼짐: it cannot be sent. The grey lines still say so (The Grey Is Off Rule).
+        self.assertEqual(b.segment("virtual").label, "송출 못 함")
+        self.assertEqual(b.segment("share").label, "공유 못 함")
 
     def test_chrome_on_a_jack_lights_its_own_device(self):
         b = self.board
@@ -686,14 +747,17 @@ class BoardTests(unittest.TestCase):
 
         b = self._dual(1554)
         local, branch = b.route("local"), b.route("voice_target")
-        # Down the gutter the two green lines run side by side: halfway between them, a
-        # little to either side picks that side's line.
+        # Down the gutter the two green lines run side by side, a word's room apart: each
+        # takes a click to its band's edge toward the other, and between the bands is a gap.
         x1 = next(x for x, y in local.points if y > local.points[0][1] + 40)
         x2 = next(x for x, y in branch.points if y > branch.points[0][1] + 40)
         y = (local.points[0][1] + local.points[-1][1]) / 2
         middle = (x1 + x2) / 2
-        self.assertEqual(b.edge_at(middle + 3 * (1 if x1 > x2 else -1), y), "local")
-        self.assertEqual(b.edge_at(middle - 3 * (1 if x1 > x2 else -1), y), "voice_target")
+        self.assertGreaterEqual(abs(x1 - x2), b.CHANNEL - .5)
+        toward = 1 if x2 > x1 else -1
+        self.assertEqual(b.edge_at(x1 + toward * (b.HIT - 1), y), "local")
+        self.assertEqual(b.edge_at(x2 - toward * (b.HIT - 1), y), "voice_target")
+        self.assertIsNone(b.edge_at(middle, y))
         self.assertEqual(b.edge_at(x1, y), "local")
         self.assertEqual(b.edge_at(x2, y), "voice_target")
         # Past the hit band, nothing.
@@ -747,6 +811,84 @@ class BoardTests(unittest.TestCase):
         self.assertEqual({key: list(b.route(key).points) for key in b.keys()}, before)
         QApplication.sendEvent(b, QEvent(QEvent.Type.Leave))
         self.assertIsNone(b.hover)
+
+    def test_the_share_off_is_a_stub_at_chrome_and_its_whole_way_shows_on_hover(self):
+        """Off, Chrome's share is a short stub out of Chrome's head with 공유 꺼짐, not a loop
+        round the board; pointed at, its whole way shows (over the top row into the virtual
+        mic), crossing nothing; running, that whole way is drawn."""
+        from PySide6.QtGui import QMouseEvent
+
+        b = self._dual(1400)
+        chrome, voice, virtual = b.boxes["chrome"], b.boxes["voice"], b.boxes["virtual"]
+        stub = b.route("share")
+        self.assertFalse(b.segment("share").on)
+        self.assertEqual(b.segment("share").label, "공유 꺼짐")
+        # The stub stays in the row gap over Chrome; its word sits there too, clear of cards.
+        self.assertTrue(all(chrome.left() <= x <= chrome.right() and voice.bottom() < y <= chrome.top()
+                            for x, y in stub.points))
+        self.assertGreaterEqual(stub.plate.top(), voice.bottom() + 3)
+        self.assertLessEqual(stub.plate.bottom(), chrome.top() - 3)
+        self.assertEqual(b.edge_at(*stub.points[0][:1], stub.points[0][1] - 2), "share")
+        corner = stub.plate.topLeft() + QPointF(3, 3)
+        self.assertEqual(b.edge_at(corner.x(), corner.y()), "share")
+        # Its whole way: from Chrome's head to the virtual mic's, over the top row, crossing
+        # no other line and never under the board's cards.
+        whole = stub.full_points
+        self.assertEqual(whole[0], stub.points[0])
+        self.assertAlmostEqual(whole[-1][1], virtual.top(), delta=.5)
+        self.assertLess(min(y for _, y in whole), virtual.top())
+        self.assertLessEqual(max(y for _, y in whole), chrome.top() + .5)
+        for seg in b.segments:
+            if seg.key != "share":
+                self.assertEqual(crossings(whole, b.routes[id(seg)].points), [], seg.key)
+        # Pointed at, it shows grey along the whole way (over the top row, far from the stub).
+        top = [(round(x), round(y)) for x, y in whole if abs(y - b.OVER) < .5]
+        self.assertTrue(top)
+
+        def drawn():
+            image = b.grab().toImage()
+            ground = image.pixelColor(2, b.height() - 2)
+            return sum(image.pixelColor(x, y) != ground for x, y in top)
+
+        self.assertEqual(drawn(), 0)
+        sx, sy = stub.points[1]
+        QApplication.sendEvent(b, QMouseEvent(
+            QMouseEvent.Type.MouseMove, QPointF(sx, sy + 6), QPointF(sx, sy + 6),
+            Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        self.assertEqual(b.hover, "share")
+        self.assertGreater(drawn(), len(top) / 4)
+        QApplication.sendEvent(b, QEvent(QEvent.Type.Leave))
+        # Running, the whole way is the line (and crosses nothing).
+        devices = {"USB": Output("USB", "MiniFuse 1 Start", "라인 출력"),
+                   "Buds": Output("Buds", "JBL Tour Pro 3", "이어폰", .2, default=True)}
+        state = {"Chrome": [dict(Output="Buds", Peak=.3, Muted=False)], "Receivers": ["Discord"]}
+        b.draw("Mic", "USB", True, True, True, .2, .3, .1, True, "VER1", -22.0, -24.0, .2,
+               routes(state, "USB"), True, devices=devices, default_output="Buds",
+               partner="USB", voice_target="Buds", mirror="Buds")
+        running = b.route("share")
+        self.assertTrue(b.segment("share").on)
+        self.assertIsNone(running.full)
+        self.assertEqual(running.points, whole)
+
+    def test_pointing_at_a_line_lights_the_device_row_it_lands_on(self):
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QWidget
+
+        from audio_tower.qtui.paths import OutputCard, OutputRow
+
+        b = self._dual(1400)
+        card = OutputCard([OutputRow(QWidget(), QWidget()) for _ in range(2)], QWidget())
+        b.put("outputs", card)
+        route = b.route("voice_target")
+        x, y = route.points[len(route.points) // 2]
+        QApplication.sendEvent(b, QMouseEvent(
+            QMouseEvent.Type.MouseMove, QPointF(x, y), QPointF(x, y), Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+        self.assertEqual(b.hover, "voice_target")
+        self.assertEqual(card.lit_rows, {1: self.VOICE})
+        card.grab()  # paints the tint behind the row
+        QApplication.sendEvent(b, QEvent(QEvent.Type.Leave))
+        self.assertEqual(card.lit_rows, {})
 
     def test_off_paths_are_grey_dashes_with_their_word(self):
         """Lit connectors keep their role colour; an off one is painted as a grey dash (no
@@ -889,6 +1031,43 @@ class OtherAppsTests(unittest.TestCase):
         names.want(["msedge", "gone"])  # cached; the missing one waits RETRY seconds
         time.sleep(.05)
         self.assertEqual(sorted(calls), ["gone", "msedge"])
+
+    def test_generic_file_icons_give_the_neutral_tile(self):
+        """The icon provider's stand-ins (blank page, default program icon) are not an app's
+        own icon: the row shows app_glyph's tile instead, so one fallback, never two."""
+        import tempfile
+
+        from PySide6.QtCore import QFileInfo
+        from PySide6.QtGui import QColor, QIcon, QPixmap
+        from PySide6.QtWidgets import QFileIconProvider
+
+        from audio_tower.platforms.windows import apps
+        from audio_tower.qtui import console
+        from audio_tower.qtui.console import AppNames
+
+        folder = tempfile.mkdtemp()
+        plain, own = os.path.join(folder, "Discord.exe"), os.path.join(folder, "msedge.exe")
+        for path in (plain, own):
+            open(path, "wb").close()
+        names = AppNames(None)
+        names.found = {"discord": apps.Identity(plain, "Discord"),
+                       "msedge": apps.Identity(own, "Microsoft Edge")}
+        logo = QPixmap(32, 32)
+        logo.fill(QColor("#0a84ff"))
+
+        class Provider(QFileIconProvider):
+            def icon(self, what):
+                if isinstance(what, QFileInfo) and what.fileName() == "msedge.exe":
+                    return QIcon(logo)
+                if isinstance(what, QFileInfo) and what.fileName() == "Discord.exe":
+                    return super().icon(QFileIconProvider.IconType.File)
+                return super().icon(what)
+
+        with patch.object(console, "QFileIconProvider", Provider):
+            self.assertIsNone(names.icon("discord"))
+            edge = names.icon("msedge")
+        self.assertIsNotNone(edge)
+        self.assertFalse(edge.isNull())
 
 
 @unittest.skipIf(QApplication is None, "PySide6 required")
@@ -1049,16 +1228,137 @@ class PathPageLayoutTests(unittest.TestCase):
             # The devices are rows of 듣는 장치; nothing hangs below the board.
             for key in ("lane0", "lane1"):
                 self.assertTrue(board.boxes["outputs"].contains(board.boxes[key]))
-            self.assertLessEqual(max(box.bottom() for box in boxes), board.height() - board.LOOP / 2)
+            self.assertLessEqual(max(box.bottom() for box in boxes), board.height())
             # Columns in reading order: where a sound starts, passes, is heard.
             self.assertLess(board.boxes["voice"].x(), board.boxes["tune"].x())
             self.assertLess(board.boxes["tune"].x(), board.boxes["virtual"].x())
             self.assertEqual(board.boxes["virtual"].x(), board.boxes["lane1"].x())
             y = lambda w: w.mapTo(page, w.rect().topLeft()).y()  # noqa: E731
             self.assertLess(y(desk.explain), y(board))
-            self.assertLess(y(board) + board.height(), y(desk.summary))
-            self.assertLess(y(desk.summary), y(desk.colour_key))
+            self.assertLess(y(board) + board.height(), y(desk.colour_key))
             self.assertLess(y(desk.colour_key), y(desk.stations) + 1)
+            # The summary band is docked at the page's foot, outside the scrolling page: the
+            # glance read is in view whatever the window's height, under the board.
+            self.assertFalse(scroll.isAncestorOf(desk.summary))
+            self.assertLessEqual(y(desk.summary) + desk.summary.height(), page.height())
+            self.assertGreaterEqual(y(desk.summary), y(scroll) + scroll.height())
+            # It lines up with the board's column, past the page's scroll bar.
+            left = lambda w, page=page: w.mapTo(page, w.rect().topLeft()).x()  # noqa: E731
+            self.assertEqual(left(desk.summary), left(board), width)
+            self.assertEqual(left(desk.summary) + desk.summary.width(),
+                             left(board) + board.width(), width)
+            # The warning line starts and ends where the cards do, with air over the
+            # column names.
+            self.assertEqual(left(desk.explain), left(board) + round(board.boxes["voice"].x()), width)
+            self.assertEqual(left(desk.explain) + desk.explain.width(),
+                             left(board) + round(board.boxes["virtual"].right()), width)
+            self.assertGreaterEqual(y(board) - y(desk.explain) - desk.explain.height(),
+                                    desk.SHORT_EXPLAIN_GAP, width)
+
+    def test_short_window_lifts_the_app_list_over_a_one_line_band(self):
+        from audio_tower.qtui.paths import APP_ROW, LIST_TOP, OUT_ROW, OUT_RULE, AppSound
+
+        y = lambda w, page: w.mapTo(page, w.rect().topLeft()).y()  # noqa: E731
+        # 1280x760: the band is one line per part and the board closes up, its list cards
+        # compact, so the whole board, 다른 앱 to its foot, shows over the band.
+        desk, page = self.page(1220, 707)
+        board, band = desk.diagram, desk.summary
+        self.assertTrue(band.is_short)
+        self.assertEqual(band.height(), band.SHORT_HEIGHT)
+        self.assertEqual(board.height(), board.short_height())
+        self.assertEqual(board.boxes["chrome"].top() - board.boxes["voice"].bottom(),
+                         board.SHORT_GAP)
+        self.assertEqual(board.boxes["apps"].top() - board.boxes["chrome"].bottom(),
+                         board.SHORT_UNDER)
+        top = y(board, page) - desk.map_scroll.verticalScrollBar().value()
+        self.assertLessEqual(top + board.boxes["apps"].bottom(), y(band, page) - 6)
+        # 듣는 장치 is as tall as the other cards.
+        self.assertEqual(board.boxes["outputs"].height(), board.CARD_H)
+        # 듣는 장치: 장치 추가… sits in the header, the device rows where they were.
+        card = desk.output_card
+        self.assertTrue(card.head.isAncestorOf(card.picker))
+        self.assertTrue(card.foot.isHidden())
+        self.assertLessEqual(card.minimumSizeHint().height(), card.height())
+        for index, row in enumerate(card.rows):
+            self.assertEqual(row.y(), LIST_TOP + index * (OUT_ROW + OUT_RULE))
+        self.assertLess(card.picker.geometry().bottom(), card.head.height())
+        # 다른 앱: two apps, then 외 N개.
+        apps = [AppSound(f"app{i}", f"앱 {i}", True) for i in range(4)]
+        desk.apps_card.set_apps(apps)
+        self.assertEqual(desk.apps_card.words(), ["앱 0", "앱 1", "외 2개"])
+        desk.apps_card.set_apps(apps[:3])  # three apps take the three rows: no 외 1개
+        self.assertEqual(desk.apps_card.words(), ["앱 0", "앱 1", "앱 2"])
+        desk.apps_card.set_apps(apps)
+        self.assertLessEqual(LIST_TOP + 3 * APP_ROW, board.boxes["apps"].height())
+        # Each label is who listens, in one fixed slot; its sentence is the part's tooltip.
+        band.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅 VER1", "", voice=True,
+                       listener="Discord")
+        band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
+                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
+        self.assertEqual(band.parts[1][0].full(), "JBL Tour Pro 3 외 1개")
+        self.assertEqual(band.layouts[1][0].toolTip(), "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리")
+        # The sentences start in one place whatever the listeners are called: a long device
+        # name is cut in the slot, whole on hover, and nothing beside it moves.
+        for _ in range(4):
+            qt().processEvents()
+        starts = [part[2].x() for part in band.parts]
+        long = "JBL Tour Pro 3 Wireless Noise Cancelling Earbuds"
+        band.show_part(1, f"{long}으로 듣는 소리", "내 목소리, Chrome", "", listener=long)
+        for _ in range(4):
+            qt().processEvents()
+        head = band.parts[1][0]
+        self.assertEqual(head.width(), band.LABEL_SLOT)
+        self.assertNotEqual(head.text(), long)
+        self.assertEqual(head.toolTip(), long)
+        self.assertEqual([part[2].x() for part in band.parts], starts)
+        band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
+                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
+        self.assertIn("JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리", band.words())
+        for _ in range(4):
+            qt().processEvents()
+        main = band.parts[1][2]
+        self.assertEqual(main.text(), main.full())  # the sentence has the line's room
+        # A state never moves it: an amber detail turns the label yellow, the sizes stay.
+        height = board.height()
+        band.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.", tone="amber",
+                       listener="녹화")
+        head, _codes, _main, detail = band.parts[2]
+        self.assertEqual(head.full(), "녹화")
+        self.assertEqual(head.property("tone"), "amber")
+        self.assertTrue(detail.isHidden())
+        self.assertEqual(band.layouts[2][0].toolTip(), "녹화에 담길 소리\n녹화 소리 설정을 확인하세요.")
+        self.assertIn("녹화 소리 설정을 확인하세요.", band.words())
+        self.assertEqual((board.height(), band.height()), (height, band.SHORT_HEIGHT))
+        # A tall window brings the full band and gap back.
+        page.resize(1600, 892)
+        app = qt()
+        for _ in range(4):
+            app.processEvents()
+        self.assertFalse(band.is_short)
+        self.assertEqual(band.height(), band.HEIGHT)
+        self.assertEqual(board.height(), board.full_height())
+        self.assertEqual(head.full(), "녹화")  # the same label in the tall band
+        self.assertEqual(band.parts[1][0].full(), "JBL Tour Pro 3 외 1개")
+        self.assertTrue(card.foot.isAncestorOf(card.picker))
+        self.assertEqual(desk.apps_card.words(), ["앱 0", "앱 1", "앱 2", "앱 3"])
+        self.assertEqual(head.property("tone"), "quiet")
+        self.assertFalse(detail.isHidden())
+        self.assertEqual(band.layouts[2][0].toolTip(), "")
+        # Laid out as a page opened tall.
+        fresh, tall = self.page(1600, 892)
+        fresh.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅 VER1", "", voice=True)
+        fresh.summary.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
+                                "내 목소리, Chrome, Spotify, Discord", "")
+        fresh.summary.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.",
+                                tone="amber")
+        for _ in range(4):
+            app.processEvents()
+
+        def places(desk, page):
+            return [y(w, page) - y(desk.summary, page) for part in desk.summary.parts
+                    for w in (part[0], part[2], part[3])]
+
+        self.assertEqual(places(desk, page), places(fresh, tall))
 
     def test_summary_band_and_colour_key_say_what_the_page_draws(self):
         desk, page = self.page(1220, 712)
@@ -1391,9 +1691,13 @@ class AppShellTests(unittest.TestCase):
                 # The mic switch never sits all grey and silent: it says why.
                 self.assertTrue(desk.voice.toolTip())
             places = {key: card.geometry() for key, card in desk.diagram.cards.items()}
-            # Every summary part says something, from the routing state.
+            # Every summary part says something, from the routing state; with no output device
+            # the listen part, titled 듣는 소리 with no device to name, is only 들리는 소리 없음
+            # (the warning line says what to connect), and with no VB-CABLE the send part only
+            # 보내는 소리 없음 (its card says why).
             words = desk.summary.words()
-            self.assertEqual(len([w for w in words if w]), 9)
+            quiet = ("듣는 소리" in words) + desk.diagram.spots["virtual"].missing
+            self.assertEqual(len([w for w in words if w]), 9 - quiet)
             self.assertTrue(words[0].endswith("듣는 소리") or words[0] == "가상 마이크로 가는 소리")
             self.assertIn("녹화에 담길 소리", words)
             for text in words + desk.diagram.texts() + [desk.explain.full()]:
@@ -1410,6 +1714,48 @@ class AppShellTests(unittest.TestCase):
             desk.stop_all()
             desk.stereo.stop.assert_called_once()
             app.toggle_monitor.assert_called_once()
+            desk.close()
+            root.after_cancel(app.poll_id)
+
+
+    def test_first_run_with_no_output_dims_all_but_the_fix(self):
+        """No output at all (the first run on a PC with nothing to hear): every card but
+        듣는 장치, which holds 새로고침, dims into the ground with the summary and colour key;
+        the yellow line stays. With nothing missing nothing is dimmed."""
+        import tempfile
+        import time
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).parent))
+        from test_recorder import FakeAudio
+
+        from audio_tower.qtui import kit
+        from audio_tower.ui import controller
+        from audio_tower.ui.routing import NO_OUTPUT
+
+        root = kit.Root()
+        self.addCleanup(root.destroy)
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("audio_tower.platforms.windows.desktop.desktop_folder", return_value=Path(folder)), \
+                patch("audio_tower.platforms.windows.desktop.settings_file", return_value=Path(folder) / "prefs.json"), \
+                patch("audio_tower.qtui.dialogs.notice"):
+            app = controller.RecorderApp(root, FakeAudio())
+            desk = app.console
+            desk.show_map()
+            until = time.monotonic() + 5
+            while not app.devices and time.monotonic() < until:  # the mic list comes in
+                QApplication.processEvents()
+            desk.render()
+            self.assertEqual(desk.explain.full(), NO_OUTPUT)  # FakeAudio lists no output
+            self.assertIs(desk.output_card.rows[0].side.currentWidget(), desk.output_fix)
+            board = desk.diagram
+            self.assertEqual(board.hushed, set(board.cards) - {"outputs"})
+            self.assertEqual([h.quiet for h in desk.summary.hushes], [True, True, True])
+            self.assertTrue(desk.key_hush.quiet)
+            self.assertFalse(desk.explain.graphicsEffect())  # the line itself never dims
+            desk._render_hush([])
+            self.assertEqual(board.hushed, set())
+            self.assertFalse(any(h.quiet for h in desk.summary.hushes) or desk.key_hush.quiet)
             desk.close()
             root.after_cancel(app.poll_id)
 

@@ -7,22 +7,25 @@ names and Tk-style calls it always exposed (``view.timer.set``, ``button.cget("s
 Layout, left to right, in the Mac world (theme.py):
 
     입력과 출력  [마이크 ▾]              ( record ring )          테이크          폴더
-                 [출력 ▾]                 ( 00:00  )           12월 18일
+                 [출력 ▾]                 ( -18 dB )           12월 18일
                  보낼 곳 [내 출력][가상][두 곳]  ● 클릭해서 녹음      01  21:04  00:42  재생 🗑
                  듣기 음량 ─────o──      ┌ 음정 ───────────┐
-    튠           [스냅][에코][원음]       │ the sung note    │
-                 [그립][글라이드][클린]   │ semitone tracks  │
+    튠           튠 없이 부르기 (원음) (o)│ the sung note    │
+                 [스냅][자연][에코][그립] │ semitone tracks  │
+                 [글라이드][무대][플로우] │                  │
                  믹스, 비트 키, 키 밖 음  └──────────────────┘    재생 음량 ──o──
 
 The record control is kit.Ring at its 220 px size, on the dB scale every ring reads: ready,
 a paper ring that shows the voice's level while it is heard; recording, red, sweeping full
 round as the take starts; grey when it cannot record (the caption under it says why). The ring
-eases to each new value, unless the system asks for no animation.
+eases to each new value, unless the system asks for no animation. Its centre reads what the
+fill is: ready, the voice's level in dB (준비 while nothing is heard); recording, the clock.
 """
 
 from __future__ import annotations
 
 import collections
+import math
 
 from PySide6.QtCore import (
     QEvent,
@@ -45,6 +48,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpacerItem,
     QVBoxLayout,
     QWidget,
 )
@@ -52,7 +56,7 @@ from PySide6.QtWidgets import (
 from ..config import APP_NAME, Mode
 from ..core.meter_text import db_label
 from ..tune import NOTE_NAMES, SOLFEGE, describe_pitch, note_label, notes_name, scale_notes
-from ..tune.presets import PRESETS, version_label
+from ..tune.presets import DRY, PRESETS, TUNES, version_code, version_label
 from ..ui.routing import (
     CAUSE,
     ENGINE_DETAIL,
@@ -64,6 +68,7 @@ from ..ui.routing import (
     cause_tone,
 )
 from . import theme
+from .app_mixer import Elided
 from .kit import (
     DISABLED_TRACK,
     RING_STROKES,
@@ -73,6 +78,8 @@ from .kit import (
     Card,
     Combo,
     Group,
+    MarkRow,
+    Marks,
     Ring,
     Segmented,
     Switch,
@@ -85,9 +92,9 @@ from .kit import (
     set_on,
     set_why,
 )
-from .song_takes import SongTakes
+from .shell import _glyph_path
+from .song_takes import IconButton, SongTakes
 from .theme import (
-    BG,
     CARD,
     FAINT,
     HOVER,
@@ -103,21 +110,27 @@ from .theme import (
 FRAME_MS = 30
 PITCH_POINTS = 80  # 4 s of history at the controller's 50 ms poll
 ROW_MIN = 20       # px per semitone row (before DPI scale); sets how many rows fit
+# Semitones shown each way of the sung note: four at the least, one octave at the most.
+# Past an octave a taller card draws the rows taller, so the trace grows, not the range.
+SPAN = (4, 6)
 LISTEN_OFF = "출력 꺼짐, 튠 버튼을 눌러 시작하세요"
 # Without ta_tune.dll every tune preset falls back to 원음 and nothing analyses the pitch;
 # the studio says so in red, in the same words as the map's warning line.
 ENGINE_OFF = "튠 엔진을 불러오지 못해 튠 없이 내 목소리만 들을 수 있습니다"
 ENGINE_PITCH = "튠 엔진을 불러오지 못해\n음정을 표시할 수 없습니다.\n앱을 다시 설치하세요."
-PITCH_IDLE = "튠을 켜면\n지금 부르는 음이 여기 보입니다."
+# What the board draws, said once, in the same words whatever keeps it empty.
+PITCH_SHOWS = "부르는 음과 튠이 맞추는 음이 그려집니다."
+PITCH_IDLE = "튠을 켜면\n" + PITCH_SHOWS
 
-# The pitch board while the presets are off for want of an output. The cause (출력 장치) is
-# said once, in the route note at the left; the board gives the steps in their order (that
-# note, then the studio's one 새로고침, over the group at the left, or F5), and only then what
-# turning tune on will show here, so it never opens by asking for presets that are off.
-PITCH_NO_OUTPUT = "왼쪽 안내대로 연결하고 F5 또는 왼쪽 위 새로고침을 누른 뒤\n튠을 켜면 부르는 음이 여기 보입니다."
+# The pitch board while the presets are off for want of an output. The cause and the way out
+# (connect, then F5 or 새로고침) are the route note's, said once; the board says only what it
+# will draw once tune can run.
+PITCH_NO_OUTPUT = "장치를 연결해 튠을 켜면\n" + PITCH_SHOWS
 # The route note while no output is listed: the cause is the popup's, the way out is the
 # 새로고침 over the group (the studio's only one) or F5.
 NO_OUTPUT_HINT = "장치를 연결한 뒤 F5 또는 위 새로고침을 누르세요."
+# Under the presets while the note above names the missing output: what it means for tune.
+TUNE_NEEDS_OUTPUT = "출력 장치를 연결하면 튠을 켤 수 있습니다."
 
 
 def korean_keys(text: str) -> str:
@@ -126,25 +139,55 @@ def korean_keys(text: str) -> str:
     return text.replace(" Major", "장조").replace(" Minor", "단조")
 
 
-# Ctrl+<key> switches a tune preset on or off (the controller binds them; the presets show them).
-VERSION_SHORTCUTS = {"t": 1, "u": 3, "i": 4, "k": 5, "j": 7, "9": 9}
+# Alt+1 to Alt+7 switch the tune presets on or off in the 튠 grid's reading order (4 + 3, left
+# to right, top row first), so a button's place is its key; the presets' tooltips show it, the
+# F1 sheet lists it, and the controller binds it (kit.Root reads the digit row through Alt).
+PRESET_KEYS = {f"Alt+{number}": version for number, version in enumerate(TUNES, 1)}
+# Ctrl+<key>: 원음 (Ctrl+I), and the presets' first keys (스냅 Ctrl+T to 플로우 Ctrl+9, in the
+# same order), kept working beside Alt+digit.
+VERSION_SHORTCUTS = {"t": 1, "n": 2, "u": 3, "k": 5, "j": 7, "8": 8, "9": 9, "i": DRY}
+
+
+def preset_key(version) -> str:
+    """A preset's own key (Alt+1 for 스냅), "" for none."""
+    return next((key for key, v in PRESET_KEYS.items() if v == version), "")
+DRY_TITLE = "튠 없이 부르기 (원음)"  # the 원음 switch's row over the presets
 CLIPPING = "입력이 너무 큽니다"  # the controller's clipping warning starts with this
 IDLE = "대기"  # the controller's status with nothing to report
-WIDE_KEYS = 1600  # window width from which the record caption names its key (the tabs' rule)
 
 # What a click on the ring does; a desktop app is clicked, not tapped.
 RECORD_WORDS, STOP_WORDS = "클릭해서 녹음", "클릭해서 멈추기"
 # The scale and 키 밖 음 허용 wait for a beat key.
 KEY_FIRST = "비트 키를 고르면 바꿀 수 있습니다"
+# Under the 비트 키 popups, at the right, while the key there is one 키 찾기 put in: where it
+# came from, 애매함 in yellow when the answer was not sure, and 키 찾기's own glyph, which opens
+# that answer (or the page, once 키 찾기 has started over).
+KEY_FROM, KEY_DOUBT = "키 찾기 결과", "애매함"
+KEY_ANSWER, KEY_PAGE = "키 찾기 결과 보기", "키 찾기 열기"
 RECORD_TIP, STOP_TIP = "녹음 시작 (Ctrl+R)", "녹음 종료 및 저장 (Ctrl+S)"
+READY_WORD = "준비"  # the record ring's centre while ready and nothing is heard
 
 RING = 220           # the record control: kit.Ring at its largest size
-SETTINGS_WIDTH = 372  # the settings column (unscaled)
+# The settings column (unscaled), narrowest and widest: it grows with the page, to the width
+# at which the route note's longest line (출력 장치를 찾지 못했습니다. …) still sits on one line.
+SETTINGS_WIDTH = (372, 460)
+# The three columns together, widest (unscaled, without the page's margins): past it the
+# page centres them, so a wide window does not spread the pitch and takes cards into empty
+# space. The settings column grows in step with the columns and is at its widest from
+# SETTINGS_ROOM on (a 1600 px window, sidebar open).
+CONTENT_WIDTH, SETTINGS_ROOM = 1400, 1300
 TAKES_WIDTH = (320, 440)  # the takes card, narrowest and widest
 STAGE_HEIGHT = 292    # the ring, its caption and the status line under it
 ROW_HEIGHT = 40       # one row of a grouped list
 TOP_LINE = 20         # the page's top to the line the three columns start on
 RING_ROOM = 8         # over the record ring: its focus ring's room (drawn 7 px outside it)
+# Inside the record ring, from its centre: the Ring Figure (the level or the clock), the small
+# "dB" under a level, the preset tuning the voice. Fixed slots, so no state moves another.
+FIGURE_Y, UNIT_Y, PRESET_Y = -14, 20, 46
+# The Ring Figure is 44 (the clock counts minutes on past an hour, 65:32, as a take's length
+# reads in the list; three-digit minutes still clear the ring). Only a figure whose ink would
+# come within FIGURE_CLEAR of the ring's inner edge drops, once, to 22 (the ramp's step).
+FIGURE, FIGURE_SMALL, FIGURE_CLEAR = 44, 22, 6
 NOTE_GAP, NOTE_H = 6, 34  # a note under a group: the gap over it and its fixed height
 INSET = 14            # a grouped list's inset, its notes' too
 
@@ -170,6 +213,18 @@ def _text(p: QPainter, x: float, y: float, text: str, align=Qt.AlignmentFlag.Ali
     else:
         rect = QRectF(x, y - h / 2, width or metrics.horizontalAdvance(text) + 4, h)
     p.drawText(rect, int(align | Qt.AlignmentFlag.AlignVCenter), text)
+
+
+def _figure_fits(font, figure: str, y: float, inner: float) -> bool:
+    """Whether figure, centred on y (from the ring's centre) as _text sets it, keeps its ink
+    FIGURE_CLEAR inside a ring of inner radius inner along the ink's top edge, where the
+    circle is narrowest."""
+    metrics = QFontMetricsF(font)
+    ink = metrics.tightBoundingRect(figure)
+    top = y + (metrics.ascent() - metrics.descent()) / 2 + ink.top()  # baseline + ink top
+    room = math.sqrt(max(0.0, inner * inner - top * top)) - FIGURE_CLEAR
+    left = metrics.horizontalAdvance(figure) / 2
+    return max(left - ink.left(), ink.right() - left) <= room
 
 
 # ---- Tk-vocabulary widgets the controller configures ---------------------------------------
@@ -299,13 +354,16 @@ class Scale(QSlider):
 
 class TuneButton(QAbstractButton):
     """One fixed preset: a tinted Mac button, voice green while it runs. The name leads; under
-    it, quietly, the version and the shortcut. It is checkable for a screen reader, but a click
-    only asks the controller (show_state says what really happened)."""
+    it, quietly, what it sounds like in two or so plain words (빠르게 딱), the same on every
+    button at every width. The VER code (for finding a sound again), the whole description and
+    the shortcut are its tooltip. It is checkable for a screen reader, but a click only asks
+    the controller (show_state says what really happened)."""
 
     def __init__(self, version, label, command, scale, parent=None):
         super().__init__(parent)
         self.version = version
-        self.mark = f"VER{version}" if PRESETS[version].strength else ""
+        preset = PRESETS[version]
+        self.sound = preset.sound
         self.state_text, self.tone, self._state, self.why = "OFF", None, "normal", ""
         self.s = scale
         self.setCheckable(True)
@@ -313,13 +371,16 @@ class TuneButton(QAbstractButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(round(42 * scale))
-        self.setMinimumWidth(round(84 * scale))
-        self.setAccessibleName(label)
-        self.setAccessibleDescription("꺼짐")
-        key = next((k for k, v in VERSION_SHORTCUTS.items() if v == version), None)
-        self.key_text = f"Ctrl+{key.upper()}" if key else ""
-        self.setToolTip(PRESETS[version].description
-                        + (f"\n켜고 끄기: {self.key_text}" if key else ""))
+        self.setMinimumWidth(round(72 * scale))  # four to a row in the 튠 group
+        # The face's words first (스냅, 빠르게 딱), then the code it is found again by.
+        code = version_code(version)
+        self.setAccessibleName(", ".join(part for part in (preset.name, self.sound, code) if part))
+        # Its key is its place in the grid (Alt+1 for the first); a screen reader hears it
+        # after the state.
+        self.key_text = preset_key(version)
+        self.setAccessibleDescription(self._described("꺼짐"))
+        self.setToolTip(f"{label}\n{preset.description}"
+                        + (f"\n켜고 끄기: {self.key_text}" if self.key_text else ""))
         self.setText(label)
         self.clicked.connect(lambda: command(version))
 
@@ -341,8 +402,13 @@ class TuneButton(QAbstractButton):
             self.setEnabled(enabled)
             set_why(self, why)
             state = "켜짐" if tone is not None else "꺼짐"
-            self.setAccessibleDescription(f"{state}. {why}" if why else state)
+            self.setAccessibleDescription(self._described(f"{state}. {why}" if why else state))
             self.update()
+
+    def _described(self, state: str) -> str:
+        if not self.key_text:
+            return state
+        return f"{state}{'' if state.endswith('.') else '.'} 단축키 {self.key_text}"
 
     def configure(self, state=None, text=None, **_options):
         if state is not None:
@@ -390,7 +456,8 @@ class TuneButton(QAbstractButton):
             fill, edge = QColor(HOVER if hot else RAISED), QColor(HOVER)
             ink, quiet = QColor(TEXT), QColor(QUIET)
         else:
-            fill, edge = QColor(theme.mix(RAISED, BG, .55)), QColor(theme.mix(HOVER, BG, .55))
+            # theme's one disabled recipe, as push and popup buttons draw it.
+            fill, edge = _alpha(theme.WHITE, theme.DISABLED_FILL), _alpha(theme.WHITE, theme.DISABLED_EDGE)
             ink = quiet = QColor(FAINT)
         p.setPen(QPen(edge, 1))
         p.setBrush(fill)
@@ -401,15 +468,56 @@ class TuneButton(QAbstractButton):
         p.setPen(ink)
         p.setFont(theme.font(13 * s, "semibold"))
         p.drawText(QRectF(0, 5 * s, self.width(), 18 * s), int(Qt.AlignmentFlag.AlignCenter), name)
-        small = theme.font(11 * s, "medium", tabular=True)
-        words = "   ".join(part for part in (self.mark, self.key_text) if part)
-        if QFontMetricsF(small).horizontalAdvance(words) > self.width() - 12 * s:
-            words = self.mark or self.key_text
+        small = theme.font(11 * s, "medium")
         p.setFont(small)
         p.setPen(quiet)
-        p.drawText(QRectF(0, 22 * s, self.width(), 15 * s), int(Qt.AlignmentFlag.AlignCenter), words)
+        p.drawText(QRectF(0, 22 * s, self.width(), 15 * s), int(Qt.AlignmentFlag.AlignCenter),
+                   self.sound)
         p.end()
 
+
+
+class DrySwitch(Switch):
+    """원음 (VER4) as a switch over the tune presets, on the 튠 header's line: no tune, the dry
+    voice (with 믹스 when it is on). It answers the controller like a TuneButton (show_state,
+    cget, invoke); a click asks the controller, and the knob follows what really happened."""
+
+    def __init__(self, command, parent=None):
+        super().__init__(DRY_TITLE, lambda: command(DRY), parent=parent)  # its words at its left
+        self.version = DRY
+        self.state_text, self._state, self.why = "OFF", "normal", ""
+        key = next(k for k, v in VERSION_SHORTCUTS.items() if v == DRY)
+        self.setAccessibleName(DRY_TITLE)
+        self.setToolTip(f"{PRESETS[DRY].description}\n켜고 끄기: Ctrl+{key.upper()}")
+
+    def show_state(self, text, tone, enabled, why=""):
+        why = "" if enabled else why
+        if (text, enabled, why) != (self.state_text, self._state != "disabled", self.why):
+            self.state_text, self.why = text, why
+            self._state = "normal" if enabled else "disabled"
+            self.setChecked(tone is not None)
+            self.setEnabled(enabled)
+            set_why(self, why)
+
+    def configure(self, state=None, text=None, **_options):
+        if state is not None:
+            self._state = state
+            self.setEnabled(state != "disabled")
+        if text is not None:
+            self.state_text = text
+
+    def cget(self, option):
+        if option == "state":
+            return self._state
+        if option == "text":
+            return self.state_text
+        raise KeyError(option)
+
+    __getitem__ = cget
+
+    def invoke(self):
+        if self._state != "disabled":
+            self.click()
 
 class _Canvas(QWidget):
     """A painted area of the view; labels() reports the text it draws at its current size."""
@@ -485,6 +593,20 @@ class _Station(_Canvas):
         super().keyPressEvent(event)
 
 
+class _Follow(QObject):
+    """Calls back when a widget moves or resizes: a line one column keeps to another's."""
+
+    def __init__(self, widget, callback):
+        super().__init__(widget)
+        self.callback = callback
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self.callback()
+        return False
+
+
 class _Visibility(QObject):
     """Runs the frame timer only while the studio page is on screen."""
 
@@ -498,6 +620,31 @@ class _Visibility(QObject):
         elif event.type() == QEvent.Type.Hide:
             self.view._pause()
         return False
+
+
+_Row = MarkRow  # a grouped list's row that kit.Marks tints
+
+
+class KeyAnswerButton(IconButton):
+    """키 찾기's own glyph, the sidebar's, as a borderless icon button under the 비트 키 popups:
+    back to the answer the key came from. As tall as the line it sits on."""
+
+    W, H = 22, 20
+
+    def __init__(self, scale, command, parent=None):
+        super().__init__(scale, KEY_ANSWER, KEY_ANSWER, parent)
+        self.setFixedSize(round(self.W * scale), round(self.H * scale))
+        self.clicked.connect(lambda: command())
+
+    def sizeHint(self):
+        return QSize(round(self.W * self.s), round(self.H * self.s))
+
+    def glyph(self, p, c, s):
+        p.save()
+        p.translate(c.x() - 8 * s, c.y() - 8 * s)
+        p.scale(s, s)
+        _glyph_path(p, "keyfind", p.pen().color())
+        p.restore()
 
 
 def _note(var=None, tone="quiet", scale=1.0) -> Label:
@@ -537,7 +684,7 @@ class SongView:
         self.engine_ready = True  # ta_tune.dll loaded; the controller says otherwise
         self.tune_why = ""  # what keeps the presets off, said under them
         self.route_why = ""  # what keeps the route buttons off, said under them
-        self.mix = Var(True)  # 믹스: optional mixing and reverb on Snap and No Tune
+        self.mix = Var(True)  # 믹스: optional mixing and reverb on Snap, Natural and No Tune
         self.out_of_key = Var(False)  # with a key: a held note outside it stays
         self.play_button = None
         self.folder_button = None
@@ -545,20 +692,38 @@ class SongView:
         self.autotune_version = 1
         self.autotune_on = False
         self.manual_key = None
+        # The key 키 찾기 put in 비트 키 (set_key_source), while the popups still show it.
+        self.key_source = None
+        self.key_unsure = False
+        self.key_mark = False  # mark the 비트 키 row once, when the studio is next shown
+        self.open_key_answer = None
 
         self.body = body = QWidget()
         body.setObjectName("Page")
-        columns = QHBoxLayout(body)
-        # The three columns start on one line (TOP_LINE under the page's top) and their last
-        # cards end on one line, NOTE_BAND over the page's bottom: under the tune group that
-        # band holds its note. The page's top margin leaves the record ring's focus ring room
-        # over that line, so the side columns step down to it.
+        page = QVBoxLayout(body)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(0)
+        # The three columns start on one line (TOP_LINE under the page's top). The settings
+        # read top down and end where their last note does; the 음정 and 테이크 cards, what is
+        # watched while singing, take the page's height down to its bottom margin, so a taller
+        # window gives the pitch tracks and the takes list the room, not the page's foot.
+        # The top margin leaves the record ring's focus ring room over the start line, so the
+        # side columns step down to it.
+        settings = QWidget()
+        row = QWidget()
+        row.setMaximumWidth(px(CONTENT_WIDTH + 2 * 24))
+        centred = QHBoxLayout()
+        centred.setContentsMargins(0, 0, 0, 0)
+        centred.setSpacing(0)
+        centred.addStretch(0)  # these two share only what the capped row leaves
+        centred.addWidget(row, 1)
+        centred.addStretch(0)
+        page.addLayout(centred, 1)
+        columns = QHBoxLayout(row)
         columns.setContentsMargins(px(24), px(TOP_LINE - RING_ROOM), px(24), px(24))
         columns.setSpacing(px(20))
-        band = px(NOTE_GAP + NOTE_H)
 
         # ---- settings: input and output, then tune ---------------------------------------
-        settings = QWidget()
         settings.setObjectName("StudioSettings")
         column = QVBoxLayout(settings)
         column.setContentsMargins(0, px(RING_ROOM), 0, 0)
@@ -568,7 +733,8 @@ class SongView:
         refresh.setToolTip("마이크와 출력 장치를 다시 찾습니다 (F5)")
         self.refresh_button = Action(actions["refresh_devices"], "새로고침")
         self.refresh_button.attach(refresh)
-        column.addWidget(self._header("입력과 출력", refresh))
+        self.route_head = self._header("입력과 출력", refresh)
+        column.addWidget(self.route_head)
 
         route = Group()
         self.mic = Combo()
@@ -633,29 +799,44 @@ class SongView:
         self.route_hint_label = hint = _note(self.route_hint, scale=s)
         hint.setFixedHeight(px(NOTE_H))
         column.addWidget(hint)
-        column.addSpacing(px(8))
-        # The room left goes between the two groups: input and output stays at the top, and
-        # the tune group ends on the pitch and takes cards' bottom line.
-        column.addStretch(1)
+        # The tune group follows input and output at the column's section interval; the room
+        # left falls under the column, not between the groups.
+        column.addSpacing(px(28))
 
-        column.addWidget(self._header("튠"))
+        # 원음 is no tune: its own switch over the presets, at the right of the 튠 header (as
+        # 새로고침 sits on 입력과 출력's). On, the voice is heard as sung (with 믹스 when that is
+        # on) and no preset is on; a preset turns it off, and it turns a preset off (the
+        # controller keeps one version at a time).
+        self.dry_switch = DrySwitch(actions["toggle_listen"])
+        self.listen_buttons = {DRY: self.dry_switch}
+        self.tune_head = self._header("튠", self.dry_switch)
+        column.addWidget(self.tune_head)
         tune = Group()
         presets = QWidget()
         grid = QGridLayout(presets)
         grid.setContentsMargins(px(10), px(10), px(10), px(10))
         grid.setHorizontalSpacing(px(8))
         grid.setVerticalSpacing(px(8))
-        self.listen_buttons = {}
-        for index, version in enumerate(PRESETS):
+        # Seven presets as 4 + 3 on one fixed column grid: no preset sits alone in a row, and
+        # every button keeps the same width whatever row it is in.
+        per_row = 4
+        self.preset_buttons = {}
+        for index, version in enumerate(TUNES):
             button = TuneButton(version, version_label(version), actions["toggle_listen"], s)
-            grid.addWidget(button, index // 3, index % 3)
-            self.listen_buttons[version] = button
+            grid.addWidget(button, index // per_row, index % per_row)
+            self.preset_buttons[version] = button
+        self.listen_buttons.update(self.preset_buttons)
+        for col in range(per_row):
+            grid.setColumnStretch(col, 1)
         self.listen_row = presets
         self._add(tune, presets)
-        self.mix_box = Check("믹스: 컴프, EQ, 리버브 (스냅과 원음에서)", self.mix,
+        # 믹스 adds VER3's chain without its tuner (compression, EQ, reverb; no delay since
+        # DLL v20), and only after 스냅, 자연 or 원음: elsewhere it is off and says why
+        # (mix_state).
+        mix_words = "스냅, 자연, 원음에 컴프, EQ, 리버브"
+        self.mix_box = Check(f"믹스: {mix_words}", self.mix,
                              lambda: actions["mix_changed"](self.mix.get()))
-        self._add(tune, self._row("믹스", self.mix_box, detail="컴프, EQ, 리버브 (스냅과 원음에서)",
-                                  wide=False))
+        self._add(tune, self._row("믹스", self.mix_box, detail=mix_words, wide=False))
         # Beat key for the tuner: automatic, or the key and scale of the beat; the notes in
         # use on their own line under the pickers, in voice green.
         self.key_box = Combo()
@@ -668,16 +849,37 @@ class SongView:
         self.scale_box.setMinimumContentsLength(3)
         self.scale_box.set_values(["단조", "장조"])
         self.scale_box.current(0)
-        self.keys_hint = keys_hint = Label(var=self.key_hint, tone="voice", kind="small")
-        keys_hint.setFont(theme.font(12 * s, "medium", tabular=True))
-        keys = self._row("비트 키", self.key_box, self.scale_box, wide=False, under=keys_hint)
+        # The line under them: the notes in use at the left; at the right, while the key is
+        # one 키 찾기 put in, KEY_FROM (애매함 in yellow when it was) and the way back to it.
+        self.keys_hint = keys_hint = Elided(tone="voice", size=12 * s, weight="medium",
+                                            tabular=True)
+        keys_hint.configure(text=str(self.key_hint.get()))
+        self.key_hint.changed.connect(lambda value: keys_hint.configure(text=str(value)))
+        under = QWidget()
+        line = QHBoxLayout(under)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(px(4))
+        line.addWidget(keys_hint, 1)
+        line.addStretch(0)  # the right part keeps to the right while the notes are hidden
+        line.addSpacing(px(6))
+        self.key_from = Label(KEY_FROM, tone="quiet", kind="small")
+        self.key_doubt = Label(KEY_DOUBT, tone="amber", kind="small")
+        self.key_answer = KeyAnswerButton(s, self._open_key_answer)
+        for part in (self.key_from, self.key_doubt, self.key_answer):
+            part.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            line.addWidget(part, 0, Qt.AlignmentFlag.AlignVCenter)
+            part.hide()
+        keys = self.key_row = self._row("비트 키", self.key_box, self.scale_box, wide=False,
+                                        under=under)
         self._add(tune, keys)
+        self.marks = Marks(body)
         self._key_action = actions["key_changed"]
         for box in (self.key_box, self.scale_box):
-            box.bind("<<ComboboxSelected>>", lambda event: self._key_action(self.selected_key()))
+            box.bind("<<ComboboxSelected>>", lambda event: self._key_picked())
         self.out_of_key_box = Check("키 밖 음 허용", self.out_of_key,
                                     lambda: actions["out_of_key_changed"](self.out_of_key.get()))
         self._add(tune, self._row("키 밖 음 허용", self.out_of_key_box, wide=False))
+        self.tune_group = tune
         column.addWidget(tune)
         column.addSpacing(px(NOTE_GAP))
         # Under the presets, one note at a time in one place: the missing engine (red), else
@@ -700,6 +902,7 @@ class SongView:
         self.monitor_status.changed.connect(self._show_status)
         self._show_status(self.monitor_status.get())
         column.addWidget(notes)
+        column.addStretch(1)
 
         scroll = QScrollArea()
         scroll.setObjectName("StudioSettingsScroll")
@@ -709,14 +912,16 @@ class SongView:
         scroll.setWidget(settings)
         scroll.viewport().setAutoFillBackground(False)
         settings.setAutoFillBackground(False)
-        scroll.setFixedWidth(px(SETTINGS_WIDTH))
+        scroll.setFixedWidth(px(SETTINGS_WIDTH[0]))
         columns.addWidget(scroll, 0)
+        self.settings_scroll = scroll
+        _Follow(row, lambda: self._fit_settings(row))
 
         # ---- centre: the record ring, and the pitch under it ------------------------------
         centre = QWidget()
-        stage = QVBoxLayout(centre)
-        stage.setContentsMargins(0, 0, 0, band)
-        stage.setSpacing(px(12))
+        self.stage = stage = QVBoxLayout(centre)
+        stage.setContentsMargins(0, 0, 0, 0)
+        stage.setSpacing(0)
         self.canvas = _Station(self)
         self.start_button = Action(actions["start"])
         self.stop_button = Action(actions["stop"])
@@ -730,11 +935,18 @@ class SongView:
         self.t = 0.0
         self.moving = theme.motion()  # the system allows animation (read once, as Qt does)
         stage.addWidget(self.canvas)
+        # 음정's header sits on the 튠 header's line, the takes' header on 입력과 출력's: the
+        # gap under the ring follows the header wherever the settings column puts it.
+        self.pitch_gap = QSpacerItem(0, px(12), QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        stage.addItem(self.pitch_gap)
+        _Follow(self.tune_head, self._align_pitch)
 
-        # 음정: the note being sung and where the tuner puts it, on the semitone tracks.
-        pitch = Card(margins=(px(18), px(14), px(8), px(10)), spacing=px(4))
+        # 음정: the note being sung and where the tuner puts it, on the semitone tracks. Its
+        # title is a header over the card, as all four blocks of the page have theirs.
+        self.pitch_head = self._header("음정")
+        stage.addWidget(self.pitch_head)
+        self.pitch_card = pitch = Card(margins=(px(18), px(10), px(8), px(10)), spacing=px(4))
         pitch.setMinimumWidth(px(340))
-        pitch.body.addWidget(Label("음정", kind="title"))
         self.pitch_canvas = _Canvas(self._draw_pitch)
         pitch.body.addWidget(self.pitch_canvas, 1)
         self.pitch_history = collections.deque(maxlen=PITCH_POINTS)  # (sung midi, target midi)
@@ -749,6 +961,9 @@ class SongView:
 
         # ---- takes ----------------------------------------------------------------------
         self.library = SongTakes(actions["platform"].desktop, s)
+        console = actions["platform"].console
+        if console is not None:  # where Windows picks the output takes and mixes play through
+            self.library.choose_output = lambda: console.open_settings("sound")
         self.library.frame.setMinimumWidth(px(TAKES_WIDTH[0]))
         self.library.frame.setMaximumWidth(px(TAKES_WIDTH[1]))
         self.open_folder_button = Action(actions["open_folder"], "폴더")
@@ -761,7 +976,12 @@ class SongView:
         takes.setMinimumWidth(px(TAKES_WIDTH[0]))
         takes.setMaximumWidth(px(TAKES_WIDTH[1]))
         lane = QVBoxLayout(takes)
-        lane.setContentsMargins(0, px(RING_ROOM), 0, band)
+        lane.setContentsMargins(0, px(RING_ROOM), 0, 0)
+        lane.setSpacing(0)
+        # 테이크 and its count over the card, 폴더 at the right: the page's one header pattern.
+        self.takes_head = self._header("테이크", self.library.folder_button,
+                                       detail=self.library.count)
+        lane.addWidget(self.takes_head)
         lane.addWidget(self.library.frame)
         columns.addWidget(takes, 2)
 
@@ -780,18 +1000,24 @@ class SongView:
             root.on_destroy(self.library.close)
 
     # ---- building -------------------------------------------------------------------------
-    def _header(self, text, button=None) -> QWidget:
-        """A grouped list's header: its section label, and a quiet action at the right."""
+    def _header(self, text, button=None, detail=None) -> QWidget:
+        """A block's header, over its group or card (입력과 출력, 튠, 음정, 테이크 alike): its
+        title (DESIGN's Title role), a quiet detail beside it, and a quiet action at the
+        right."""
         s = self.scale
         head = QWidget()
         head.setFixedHeight(round(32 * s))
         line = QHBoxLayout(head)
-        line.setContentsMargins(round(INSET * s), 0, 0, round(6 * s))
+        # A pill ends on the group's edge; a switch on the line of the group's own switches.
+        right = round(INSET * s) if isinstance(button, Switch) else 0
+        line.setContentsMargins(round(INSET * s), 0, right, round(6 * s))
         label = QLabel(text)
-        label.setFont(theme.font(13 * s, "semibold"))
-        # Centred on the button's line, so the label and the button's word share a baseline
-        # (both 13 px), the button's top on the column's top line.
+        label.setFont(theme.font(15 * s, "semibold"))
+        # Centred on the button's line, the button's top on the column's top line.
         line.addWidget(label, 0, Qt.AlignmentFlag.AlignVCenter)
+        if detail is not None:
+            line.addSpacing(round(10 * s))
+            line.addWidget(detail, 0, Qt.AlignmentFlag.AlignVCenter)
         line.addStretch(1)
         if button is not None:
             line.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -803,7 +1029,7 @@ class SongView:
         they keep theirs at the right edge (switches). under: a line under the whole row, its
         height kept whether it says anything or not."""
         s = self.scale
-        row = QWidget()
+        row = _Row()
         row.setMinimumHeight(round(ROW_HEIGHT * s))
         outer = QVBoxLayout(row)
         outer.setContentsMargins(round(INSET * s), round(7 * s), round(INSET * s), round(7 * s))
@@ -833,7 +1059,7 @@ class SongView:
         outer.addLayout(line)
         if under is not None:
             slot = QWidget()
-            slot.setFixedHeight(round(16 * s))
+            slot.setFixedHeight(round(KeyAnswerButton.H * s))
             box = QHBoxLayout(slot)
             box.setContentsMargins(0, 0, 0, 0)
             box.addWidget(under)
@@ -868,6 +1094,23 @@ class SongView:
                       area.top() + (area.height() - height) // 2)
         else:
             root.resize(width, height)
+
+    def _fit_settings(self, row):
+        """The settings column's width: its share of the row (SETTINGS_ROOM and wider give
+        it its widest), within SETTINGS_WIDTH. Only the window's width decides it."""
+        s = self.scale
+        margins = row.layout().contentsMargins()
+        content = row.width() - margins.left() - margins.right()
+        low, high = (round(n * s) for n in SETTINGS_WIDTH)
+        width = max(low, min(high, round(content * SETTINGS_WIDTH[1] / SETTINGS_ROOM)))
+        if self.settings_scroll.width() != width:
+            self.settings_scroll.setFixedWidth(width)
+
+    def _align_pitch(self):
+        gap = max(round(12 * self.scale), self.tune_head.y() - self.canvas.height())
+        if gap != self.pitch_gap.sizeHint().height():
+            self.pitch_gap.changeSize(0, gap, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            self.stage.invalidate()
 
     # ---- frames ---------------------------------------------------------------------------
     def _resume(self):
@@ -925,9 +1168,8 @@ class SongView:
             status = "동시 출력 중" if live else "동시 대기"
             hint = "듣는 장치와 가상 마이크에 같은 목소리를 보냅니다."
         elif current < 0:
-            # The empty popup already reads 출력 장치 없음; the note under the group says
-            # what to do, so the status stays empty.
-            status, hint = "", NO_OUTPUT_HINT
+            # 보낼 곳 says why no segment is chosen; the note under the group says what to do.
+            status, hint = "출력 장치 없음", NO_OUTPUT_HINT
             missing_device = True
         elif virtual:
             status = "송출 중" if live else "송출 대기"
@@ -976,11 +1218,20 @@ class SongView:
 
     def _fit_note(self) -> None:
         """One note under the presets, in one place: the missing engine first (red), else the
-        controller's reason unless the route note above says the same cause (the device list
-        still loading, no output device), else the listening status."""
+        controller's reason, else the listening status. Where the route note above already
+        says the cause (no output device), the tune note only says what it means here, quiet;
+        another cause it says already (the list still loading) is not repeated."""
         engine = not self.engine_ready
         blocked = bool(self.tune_why) and not engine
-        other = blocked and not self._route_says(self.tune_why)
+        said = blocked and self._route_says(self.tune_why)
+        output = said and CAUSE.get(self.tune_why) == "output"
+        other = blocked and (output or not said)
+        text, tone = ((TUNE_NEEDS_OUTPUT, "quiet") if output
+                      else (self.tune_why, cause_tone(self.tune_why)))
+        if self.tune_note.text() != text:
+            self.tune_note.setText(text)
+        if self.tune_note.property("tone") != tone:
+            polish(self.tune_note, tone=tone)
         self.engine_note.setVisible(engine)
         self.tune_note.setVisible(other)
         self.status_label.setVisible(not (engine or other))
@@ -1014,10 +1265,7 @@ class SongView:
         why = "" if enabled else why
         if why != self.tune_why:
             self.tune_why = why
-            self.tune_note.setText(why)
-            if self.tune_note.property("tone") != cause_tone(why):
-                polish(self.tune_note, tone=cause_tone(why))
-            self._fit_note()
+            self._fit_note()  # the note's words and tone
             self._show_status(self.monitor_status.get())
             self.pitch_canvas.update()  # its empty state follows what keeps the presets off
         self.canvas.update()
@@ -1041,22 +1289,81 @@ class SongView:
         set_why(self.scale_box, why)
         set_why(self.out_of_key_box, why)
         self.manual_key = key
+        self._show_key_source()
+
+    def _key_picked(self):
+        """The 비트 키 popups chose: the owner's own key, not 키 찾기's (keyfind.apply picks
+        through here too, then names itself with set_key_source)."""
+        self.key_source = None
+        self._key_action(self.selected_key())
+        self._show_key_source()
+
+    def set_key_source(self, key, unsure: bool, why: str, open_answer) -> None:
+        """키 찾기 put key in 비트 키 (keyfind.apply): the line under the popups says so while
+        they show it, 애매함 when the answer was not sure; why (its confidence line) is the
+        words' tooltip; open_answer goes back to it. The row is marked when the studio is
+        next shown (arrive)."""
+        self.key_source, self.key_unsure, self.open_key_answer = key, unsure, open_answer
+        self.key_mark = True
+        self.key_from.setText(f"{KEY_FROM}," if unsure else KEY_FROM)
+        for part in (self.key_from, self.key_doubt):
+            part.setToolTip(why)
+        self._name_key_answer(KEY_ANSWER)
+        self._show_key_source()
+
+    def key_answer_gone(self) -> None:
+        """키 찾기 started over: the answer the key came from is gone, so the glyph opens the
+        page itself."""
+        if self.key_source is not None:
+            self._name_key_answer(KEY_PAGE)
+
+    def _name_key_answer(self, words):
+        button = self.key_answer
+        if button.text() != words:
+            button.setText(words)
+            button.setToolTip(words)
+            button.setAccessibleName(words)
+
+    def _show_key_source(self) -> None:
+        """The line's right part while the popups show the key 키 찾기 put in; once they show
+        another, it goes (and with it the mark still owed)."""
+        if self.key_source is not None and self.key_source != self.manual_key:
+            self.key_source, self.key_mark = None, False
+        shown = self.key_source is not None
+        doubt = shown and self.key_unsure
+        said = (f"{KEY_FROM}, {KEY_DOUBT}" if doubt else KEY_FROM) if shown else ""
+        for part, on in ((self.key_from, shown), (self.key_doubt, doubt), (self.key_answer, shown)):
+            if part.isHidden() == on:
+                part.setVisible(on)
+        # A screen reader on the key popup hears where its key came from.
+        if self.key_box.accessibleDescription() != said:
+            self.key_box.setAccessibleDescription(said)
+        self.key_answer.setAccessibleDescription(said)
+
+    def _open_key_answer(self):
+        if self.open_key_answer is not None:
+            self.open_key_answer()
+
+    def arrive(self) -> None:
+        """The studio is on screen (console.show_studio): a key 키 찾기 put in since it was last
+        shown is marked once, a voice-green tint on the 비트 키 row that fades (kit.Marks)."""
+        if self.key_mark and self.key_source is not None:
+            self.marks.play({(self.key_row, None): VOICE})
+        self.key_mark = False
 
     def show_notes_in_use(self, major_tonic) -> None:
         """Auto mode: show the key the tuner detected so it can be matched to the beat."""
         manual = self.manual_key
         if manual is not None:
             self.key_hint.set(korean_keys(scale_notes(manual)))  # what the tuner will actually use
-        elif not self.autotune_on:
-            self.key_hint.set("")
-        elif (key := PRESETS[self.autotune_version].default_key) is not None:
-            self.key_hint.set(f"{version_label(self.autotune_version)} 기본 음계: " + korean_keys(notes_name(key[0])))
+        elif not self.autotune_on or not PRESETS[self.autotune_version].strength:
+            self.key_hint.set("")  # off, or 원음: nothing is tuned
         elif major_tonic is None:
             self.key_hint.set("")
         elif major_tonic < 0:
-            # Only Snap estimates the key automatically.
-            chromatic = self.autotune_version != 1
-            self.key_hint.set("반음 단위" if chromatic else "키 듣는 중…")
+            # 스냅, 그립, 무대 and 플로우 find the key in the singing; the others stay chromatic.
+            finds = PRESETS[self.autotune_version].finds_key
+            self.key_hint.set("키 듣는 중…" if finds else "반음 단위")
         else:
             self.key_hint.set("감지: " + korean_keys(notes_name(major_tonic)))
 
@@ -1094,7 +1401,8 @@ class SongView:
 
     # ---- the record ring ------------------------------------------------------------------
     def set_mix_why(self, why: str) -> None:
-        """What keeps 믹스 off while no preset can run: its tooltip while it is off."""
+        """What keeps 믹스 off (no preset can run, or it would change nothing for the running
+        preset): its tooltip and accessible description while it is off."""
         set_why(self.mix_box, why)
 
     def set_record_why(self, why: str) -> None:
@@ -1126,6 +1434,19 @@ class SongView:
         if self._recording():
             return 1.0
         return peak_fraction(self.level) if self.pitch_live else 0.0
+
+    def _ring_figure(self, recording: bool, ready: bool) -> tuple[str, str]:
+        """The record ring's centre as (figure, unit): the clock while recording; ready, the
+        level its fill shows, in whole dB, or 준비 below the ring's floor or while the voice is
+        not heard; unable to record, a dash."""
+        if recording:
+            return self.timer.get(), ""
+        if not ready:
+            return "—", ""
+        if not self.pitch_live or peak_fraction(self.level) <= 0:
+            return READY_WORD, ""
+        db = round(20 * math.log10(min(1.0, self.level)))
+        return f"{db}" if db < 0 else "0", "dB"
 
     def _show_ring(self):
         """The ring's colour for the state: red recording; ready, my voice's green level on
@@ -1191,43 +1512,65 @@ class SongView:
         recording = self.stop_button.state != "disabled"
         ready = self._ready()
         inner = r - RING_STROKES[RING]
-        if self.hovered and ready:
+        if ready:
+            # The record ring is a button: its face is filled, a step of grey (red while
+            # recording) that hover raises one more step. 키 찾기's ring, which reads and is
+            # never pressed, stays hollow.
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(_alpha(RED if recording else WHITE, .1 if recording else .07))
+            face = (.1 if self.hovered else .06) if recording else (.07 if self.hovered else .035)
+            p.setBrush(_alpha(RED if recording else WHITE, face))
             p.drawEllipse(QPointF(cx, cy), inner, inner)
         if key_focus(c):
             ring = r + 5.5  # the focus ring's 3 px stroke centred 4 px outside the ring
             focus_ring(p, QRectF(cx - ring, cy - ring, 2 * ring, 2 * ring), ring)
 
-        # The clock in tabular figures, a little above the centre; it shrinks only when an
-        # hour-long take would not fit inside the ring.
-        clock = self.timer.get()
-        size = 44.0  # the Ring Figure
-        while size > 28 and QFontMetricsF(theme.font(size * s, "semibold", tabular=True)) \
-                .horizontalAdvance(clock) > inner * 1.7:
-            size -= 2
-        p.setFont(theme.font(size * s, "semibold", tabular=True))
+        # The centre says what the fill is: recording, the clock (tabular figures at the Ring
+        # Figure's one size); ready, the voice's level in dB, or 준비 while nothing is heard;
+        # unable to record, nothing to read.
+        figure, unit = self._ring_figure(recording, ready)
+        font = theme.font(FIGURE * s, "semibold", tabular=True)
+        if not _figure_fits(font, figure, FIGURE_Y * s, inner):
+            font = theme.font(FIGURE_SMALL * s, "semibold", tabular=True)
+        p.setFont(font)
         p.setPen(QColor(WHITE if ready else QUIET))
-        c.text(p, cx, cy - 8 * s, clock, Qt.AlignmentFlag.AlignHCenter, inner * 2)
-        # The preset tuning the voice, under the clock in voice green.
+        c.text(p, cx, cy + FIGURE_Y * s, figure, Qt.AlignmentFlag.AlignHCenter, inner * 2)
+        if unit:
+            p.setFont(theme.font(15 * s, "medium"))
+            p.setPen(QColor(QUIET))
+            c.text(p, cx, cy + UNIT_Y * s, unit, Qt.AlignmentFlag.AlignHCenter, inner * 2)
+        # The preset tuning the voice, at the foot of the ring in voice green.
+        # Its own name leads; the VER code follows quietly, as in the preset buttons' tooltips.
         if self.autotune_on and PRESETS[self.autotune_version].strength:
-            p.setFont(theme.font(13 * s, "semibold"))
+            name = PRESETS[self.autotune_version].name
+            code = version_code(self.autotune_version)
+            lead, small = theme.font(13 * s, "semibold"), theme.font(11 * s, "medium", tabular=True)
+            gap = 5 * s
+            lead_w = QFontMetricsF(lead).horizontalAdvance(name)
+            code_w = QFontMetricsF(small).horizontalAdvance(code)
+            left = cx - (lead_w + gap + code_w) / 2
+            p.setFont(lead)
             p.setPen(QColor(VOICE))
-            c.text(p, cx, cy + 32 * s, version_label(self.autotune_version),
-                   Qt.AlignmentFlag.AlignHCenter, inner * 1.8)
+            c.text(p, left, cy + PRESET_Y * s, name)
+            p.setFont(small)
+            p.setPen(QColor(QUIET))
+            # On the name's baseline: the small code sits down by the fonts' ascent difference.
+            big, little = QFontMetricsF(lead), QFontMetricsF(small)
+            drop = (big.ascent() - big.descent() - little.ascent() + little.descent()) / 2
+            c.text(p, left + lead_w + gap, cy + PRESET_Y * s + drop, code)
 
-        # Under the ring: a red dot, what a click does and its key (on a wide window), centred
-        # as one group. While recording the dot blinks once a second (steady without motion).
+        # Under the ring: a red dot, what a click does and its key, centred as one group (the
+        # key at every width: the ring is the record control, and Ctrl+R is its other way).
+        # While recording the dot blinks once a second (steady without motion).
         caption = theme.font(13 * s, "semibold")
         y = cy + r + 22 * s
         if ready:
             words = STOP_WORDS if recording else RECORD_WORDS
-            key = ("Ctrl+S" if recording else "Ctrl+R") if c.window().width() >= WIDE_KEYS else ""
+            key = "Ctrl+S" if recording else "Ctrl+R"
             key_font = theme.font(12 * s, "medium", tabular=True)
             dot, gap, key_gap = 4 * s, 7 * s, 9 * s
             lw = QFontMetricsF(caption).horizontalAdvance(words)
-            kw = QFontMetricsF(key_font).horizontalAdvance(key) if key else 0.0
-            left = cx - (2 * dot + gap + lw + (key_gap + kw if key else 0)) / 2
+            kw = QFontMetricsF(key_font).horizontalAdvance(key)
+            left = cx - (2 * dot + gap + lw + key_gap + kw) / 2
             if not recording or not self.moving or (self.t % 1.0) < 0.6:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(RED))
@@ -1235,10 +1578,9 @@ class SongView:
             p.setFont(caption)
             p.setPen(QColor(RED if recording else TEXT))
             c.text(p, left + 2 * dot + gap, y, words)
-            if key:
-                p.setFont(key_font)
-                p.setPen(QColor(QUIET))
-                c.text(p, left + 2 * dot + gap + lw + key_gap, y, key)
+            p.setFont(key_font)
+            p.setPen(QColor(QUIET))
+            c.text(p, left + 2 * dot + gap + lw + key_gap, y, key)
         else:
             # Off: the caption is the reason (the controller's status: 마이크 없음, …).
             p.setFont(caption)
@@ -1320,7 +1662,10 @@ class SongView:
         top, bottom = 118 * s, h - 10 * s
         if bottom - top < 80 * s or x1 - x0 < 120 * s:
             return
-        span = max(5, min(12, int((bottom - top) / (ROW_MIN * s) / 2)))
+        # As many semitones as fit at ROW_MIN, within SPAN: a short card keeps four each way
+        # (closer rows would crowd their 12 px names); a tall one stops at an octave and
+        # spends the rest on row height, so a cent off reads larger, not further away.
+        span = max(SPAN[0], min(SPAN[1], int((bottom - top) / (ROW_MIN * s) / 2)))
         sung = [m for m, _ in list(self.pitch_history)[-30:] if m is not None]
         if sung:
             middle = sorted(sung)[len(sung) // 2]
@@ -1345,8 +1690,9 @@ class SongView:
             p.setPen(_pen(theme.mix(CARD, TEXT, 0.12 if natural else 0.05), 1,
                           Qt.PenCapStyle.FlatCap))
             p.drawLine(QPointF(x0 + label_w, y(m)), QPointF(x1, y(m)))
-            # Every semitone is named; the black-key ones a little dimmer.
-            p.setPen(QColor(QUIET if natural else theme.mix(CARD, QUIET, 0.62)))
+            # Every semitone is named in the readable secondary grey; only the
+            # black-key gridlines are dimmer, so no label falls below 4.5:1.
+            p.setPen(QColor(QUIET))
             c.text(p, x0, y(m), note_label(m))
         points = list(self.pitch_history)
         step = (x1 - (x0 + label_w)) / PITCH_POINTS
