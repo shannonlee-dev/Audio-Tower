@@ -160,6 +160,7 @@ class FakeDesk:
         self.mirror = ""
         self.picks = model.RECORD_DEFAULT
         self.listening = False  # 키 찾기
+        self.default = ""  # 앱 소리 출력 (the Windows default output); "" before the list is read
         names = list(outputs)
         cable = next((i for i, n in enumerate(names) if n.startswith("CABLE")), None)
         self.app = SimpleNamespace(
@@ -185,6 +186,19 @@ class FakeDesk:
 
     def record_picks(self):
         return self.picks
+
+    def windows_outputs(self):
+        # Windows lists the same devices as the monitor popup, without its marks or the cable.
+        return [n.removesuffix(" (마이크와 같은 장치)") for _, n in self.app.outputs
+                if not n.startswith("CABLE")]
+
+    def windows_default(self):
+        return self.default
+
+    def make_default(self, name):
+        self.calls.append(("default", name))
+        if name in self.windows_outputs():
+            self.default = name
 
     def set_record(self, picks):
         self.calls.append(("record", tuple(picks)))
@@ -610,6 +624,178 @@ class RecallTests(unittest.TestCase):
         rows = dict(scenes.describe(quiet))
         self.assertEqual(rows["내 목소리"], "듣지도 보내지도 않음")
         self.assertEqual(rows["녹화 소리"], "게임, 녹화 마이크 꺼짐, 팀원 목소리 출처 모름")
+
+
+class AppOutputTests(unittest.TestCase):
+    """앱 소리 출력 (the Windows default output) in a scene: saved, recalled through its
+    popup after my voice and before the share, left as it is by a scene that does not name
+    it, left out while its device is gone, taken back, and named when changed by hand."""
+
+    JBL = "JBL Tour Pro 3"
+    PHONES = "헤드폰(MiniFuse 1)"
+
+    def book(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return scenes.SceneBook(Path(folder.name) / "song-settings.json")
+
+    def test_saved_with_the_scene_and_an_old_scene_reads_as_leaving_it(self):
+        d = desk()
+        d.default = self.PHONES
+        self.assertEqual(scenes.capture(d).app_output, self.PHONES)
+        saved = [Scene("게임", replace_setup(GAME, app_output=self.JBL), 1)]
+        data = json.loads(json.dumps(model.to_data(saved)))
+        self.assertEqual(data[0]["app_output"], self.JBL)
+        self.assertEqual(model.from_data(data), saved)
+        # A scene saved before 앱 소리 출력 was kept: it leaves the default output as it is.
+        del data[0]["app_output"]
+        self.assertEqual(model.from_data(data)[0].setup.app_output, "")
+        self.assertEqual(dict(scenes.describe(model.from_data(data)[0].setup))["앱 소리 출력"],
+                         "바꾸지 않음")
+        self.assertEqual(dict(scenes.describe(saved[0].setup))["앱 소리 출력"], self.JBL)
+
+    def test_recalled_after_my_voice_and_before_the_share(self):
+        d = desk()
+        d.default = self.PHONES
+        game = replace_setup(GAME, app_output=self.JBL)
+        self.assertEqual(scenes.recall(d, game), scenes.Outcome())
+        self.assertEqual(scenes.capture(d), game)
+        self.assertEqual(d.calls, [("mic", "MiniFuse 1 마이크 (기본)"), ("edge", "local"),
+                                   ("edge", "virtual"), ("default", self.JBL), ("release",),
+                                   ("share", True), ("record", ("game", "cable", "separate"))])
+        # My voice stays on the devices the scene names: only the apps' sound moved.
+        self.assertEqual((d.app.local_output, scenes.capture(d).voice),
+                         ("헤드폰(MiniFuse 1) (마이크와 같은 장치)", "both"))
+        # Already there: no click.
+        d.calls.clear()
+        scenes.recall(d, game)
+        self.assertEqual(d.calls, [])
+        # 동시 듣기 on the device that becomes the default comes in before it.
+        d.calls.clear()
+        cover = replace_setup(COVER, app_output=self.PHONES)
+        scenes.recall(d, cover)
+        self.assertEqual(scenes.capture(d), cover)
+        self.assertLess(d.calls.index(("mirror", 1)), d.calls.index(("default", self.PHONES)))
+
+    def test_an_old_scene_leaves_the_default_output_as_it_is(self):
+        book = self.book()
+        book.add("커버 녹음", COVER)  # names no 앱 소리 출력
+        d = desk()
+        d.default = self.JBL
+        self.assertEqual(book.recall(d, "커버 녹음"), "")
+        self.assertNotIn("default", [c[0] for c in d.calls])
+        self.assertEqual(d.default, self.JBL)
+        self.assertEqual(book.state(d), ("커버 녹음", True))
+        # Changing it by hand is no change from that scene.
+        d.make_default(self.PHONES)
+        self.assertEqual((book.state(d), book.drift(d)), (("커버 녹음", True), []))
+        self.assertEqual(scenes.would_change(d, COVER), [])
+
+    def test_a_missing_device_is_left_out_and_set_once_it_is_back(self):
+        book = self.book()
+        game = replace_setup(GAME, app_output=self.JBL)
+        book.add("게임", game)
+        d = FakeDesk(outputs=(self.PHONES, "CABLE Input(VB-Audio Virtual Cable)"))
+        d.sync()
+        d.default = self.PHONES
+        self.assertEqual(book.recall(d, "게임"), "JBL Tour Pro 3 빼고 불러왔습니다.")
+        self.assertNotIn("default", [c[0] for c in d.calls])
+        self.assertEqual(d.default, self.PHONES)
+        now = scenes.capture(d)
+        self.assertEqual((now.voice, now.share), ("both", True))  # the rest came in
+        self.assertEqual(book.state(d), ("게임", True))
+        self.assertEqual(book.missing(d), [(self.JBL, False)])
+        self.assertIn(("JBL Tour Pro 3이 없어 일부 빠짐", True), scenes.would_change(d, game))
+        # Back: finished by itself, only 앱 소리 출력 left to set.
+        d.app.outputs.append((2, self.JBL))
+        self.assertEqual(book.missing(d), [(self.JBL, True)])
+        d.calls.clear()
+        done = book.finish(d)
+        self.assertEqual(done.text, "JBL Tour Pro 3이 연결되어 ‘게임’을 마저 불러왔습니다.")
+        self.assertEqual(d.calls, [("default", self.JBL)])
+        self.assertEqual((scenes.capture(d), book.partial), (game, None))
+        # My device and 앱 소리 출력 on one missing device: named once.
+        both = replace_setup(COVER, local=self.JBL, mirror="", app_output=self.JBL)
+        book.add("JBL", both)
+        d = FakeDesk(outputs=(self.PHONES, "CABLE Input(VB-Audio Virtual Cable)"))
+        d.sync()
+        d.default = self.PHONES
+        self.assertEqual(book.recall(d, "JBL"), "JBL Tour Pro 3 빼고 불러왔습니다.")
+        self.assertEqual(book.partial.gone, (self.JBL,))
+        # Windows makes the headphones its default output as they connect: that is no change
+        # by hand, and the rest still comes in by itself.
+        d.app.outputs.append((2, self.JBL))
+        d.default = self.JBL
+        self.assertEqual((book.state(d), book.drift(d)), (("JBL", True), []))
+        self.assertEqual(book.missing(d), [(self.JBL, True)])
+        d.calls.clear()
+        self.assertIsNotNone(book.finish(d))
+        self.assertEqual(d.calls, [("local", self.JBL), ("edge", "local")])  # no default call
+        self.assertEqual((scenes.capture(d), book.partial), (both, None))
+        # Another default chosen by hand while it waits is a change by hand.
+        d = FakeDesk(outputs=(self.PHONES, "CABLE Input(VB-Audio Virtual Cable)"))
+        d.sync()
+        d.default = self.PHONES
+        book.recall(d, "JBL")
+        d.app.outputs.append((2, "AirPods Pro"))
+        d.make_default("AirPods Pro")
+        self.assertEqual(book.state(d), ("JBL", False))
+        self.assertEqual(book.drift(d), ["앱 소리: 장면은 헤드폰(MiniFuse 1), 지금 AirPods Pro"])
+
+    def test_a_default_that_does_not_change_is_named(self):
+        d = desk()
+        d.default = self.PHONES
+        d.make_default = lambda name: d.calls.append(("default", "failed"))  # its alert says why
+        outcome = scenes.recall(d, replace_setup(COVER, app_output=self.JBL))
+        self.assertEqual(outcome.failed, ("app_output",))
+        text = scenes.recalled_text(outcome)
+        self.assertEqual(text, "앱 소리 출력을 바꾸지 못하고 나머지를 불러왔습니다.")
+        self.assertEqual(text.brief[0], "앱 소리 출력만 못 바꿨습니다.")
+
+    def test_taken_back_to_the_default_output_before(self):
+        book = self.book()
+        book.add("게임", replace_setup(GAME, app_output=self.JBL))
+        d = desk()
+        d.default = self.PHONES
+        start = scenes.capture(d)
+        book.active = ""
+        book.recall(d, "게임")
+        self.assertEqual((d.default, book.undoable(d)), (self.JBL, "게임"))
+        d.calls.clear()
+        self.assertEqual(book.take_back(d), "")
+        self.assertEqual((scenes.capture(d), d.default), (start, self.PHONES))
+        self.assertIn(("default", self.PHONES), d.calls)
+        # A recall that changed only 앱 소리 출력 can be taken back too.
+        book.add("앱만", replace_setup(start, app_output=self.JBL))
+        book.recall(d, "앱만")
+        self.assertEqual(book.undoable(d), "앱만")
+        book.take_back(d)
+        self.assertEqual(d.default, self.PHONES)
+        # Changed by hand after a recall: nothing to take back.
+        book.recall(d, "앱만")
+        d.make_default(self.PHONES)
+        self.assertEqual(book.undoable(d), "")
+
+    def test_changed_by_hand_and_what_a_scene_would_change(self):
+        book = self.book()
+        d = desk()
+        d.default = self.JBL
+        scenes.recall(d, GAME)
+        book.add("게임", scenes.capture(d))
+        self.assertEqual(book.scene("게임").setup.app_output, self.JBL)
+        d.make_default(self.PHONES)
+        self.assertEqual(book.state(d), ("게임", False))
+        self.assertEqual(book.drift(d), ["앱 소리: 장면은 JBL Tour Pro 3, 지금 헤드폰(MiniFuse 1)"])
+        # Going back would set it: said in the owner's words, after what my voice does.
+        self.assertEqual(scenes.would_change(d, book.scene("게임").setup), [("앱 소리: JBL Tour Pro 3", False)])
+        rows = scenes.would_change(d, replace_setup(COVER, app_output=self.JBL), receivers=["Discord"])
+        words = [w for w, _ in rows]
+        self.assertEqual(rows[0], ("Discord로 가는 목소리 꺼짐", True))
+        self.assertLess(words.index("동시 듣기 JBL Tour Pro 3으로"), words.index("앱 소리: JBL Tour Pro 3"))
+        self.assertLess(words.index("앱 소리: JBL Tour Pro 3"), words.index("녹음할 오디오: 없음"))
+        # Put back by hand: the scene again.
+        d.make_default(self.JBL)
+        self.assertEqual((book.state(d), book.drift(d)), (("게임", True), []))
 
 
 try:
@@ -1219,6 +1405,98 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertEqual(desk.summary.flashes, {2: (None, 1.0)})
 
 
+    def windows_list(self, desk, default):
+        """Windows' own device list on the console, as the endpoint scan leaves it: two
+        outputs (default the default output) and the microphone; set_default is recorded."""
+        from audio_tower.platforms.windows.endpoints import Endpoint
+
+        rows = [Endpoint("스피커(Realtek(R) Audio)", False, None, None, key="speakers",
+                         description="스피커", hardware="Realtek(R) Audio"),
+                Endpoint("JBL Tour Pro 3", False, None, None, key="jbl", description="헤드폰",
+                         hardware="JBL Tour Pro 3"),
+                Endpoint("마이크(Test microphone)", True, None, None, key="mic")]
+        for row in rows:
+            row.default = row.name == default
+        desk.endpoints = SimpleNamespace(items={r.key: r for r in rows}, refresh=lambda: None,
+                                         sample=lambda: None, close=lambda: None)
+        made = []
+        item = patch.object(desk.services, "set_default", side_effect=made.append)
+        item.start()
+        self.addCleanup(item.stop)
+        return made
+
+    def test_a_scene_sets_app_output_and_marks_its_card(self):
+        from audio_tower.qtui import theme
+
+        speakers, jbl = "스피커(Realtek(R) Audio)", "JBL Tour Pro 3"
+        app, desk = self.start()
+        made = self.windows_list(desk, speakers)
+        desk.render()
+        self.assertEqual(desk.default_output.get(), speakers)
+        self.save(desk, "게임")
+        book = desk.scenes
+        self.assertEqual(book.scene("게임").setup.app_output, speakers)  # saved with it
+        self.save(desk, "밤")
+        here = book.scene("밤").setup
+        book.overwrite("밤", replace_setup(here, app_output=jbl, record=("all", "off", "unknown")))
+        self.save(desk, "없는")
+        book.overwrite("없는", replace_setup(here, local="AirPods Pro", app_output=jbl))
+        desk.clear_scene_undo()
+        book.active = "게임"
+        desk.render()
+        # The menu: 앱 소리 in the owner's words before the 녹화 소리 picks; a missing
+        # device, in yellow, still leads.
+        menu = desk.fill_scene_menu()
+        lines = {a.text(): a.defaultWidget().line() for a in menu.actions()
+                 if a.text().split("\t")[0] in ("밤", "없는")}
+        self.assertEqual(lines["밤\tCtrl+Shift+2"], "앱 소리: JBL Tour Pro 3 외 1개")
+        self.assertEqual(lines["없는\tCtrl+Shift+3"], "AirPods Pro가 없어 일부 빠짐 외 1개")
+        night = next(a for a in menu.actions() if a.text() == "밤\tCtrl+Shift+2")
+        self.assertIn("앱 소리: JBL Tour Pro 3", night.toolTip().splitlines())
+        # The load: Windows' default output through the popup's own call, the card marked in
+        # the apps' blue, with the 녹화 part; the switch of 튠 → 기본 출력 is over.
+        desk.voice_home, desk.voice_home_undo = "Old phones", ""
+        with patch.object(theme, "motion", return_value=False):
+            desk.scene_key(2)
+        self.assertEqual((made, desk.windows_default()), (["jbl"], jbl))
+        self.assertEqual(desk.default_output.get(), jbl)
+        self.assertEqual(desk.windows_card.flashes, {None: (theme.CHROME, 1.0)})
+        self.assertEqual(desk.summary.flashes, {2: (None, 1.0)})
+        self.assertEqual(desk.voice_home, "")
+        desk.marks.timer.timeout.emit()
+        # Changed by hand: the button says so and its tooltip names it.
+        desk.default_output.set(speakers)
+        desk.make_default()
+        desk.render()
+        self.assertEqual(desk.scene_button.words(), "밤에서 바뀜")
+        self.assertIn("앱 소리: 장면은 JBL Tour Pro 3", desk.scene_button.toolTip())
+        desk.default_output.set(jbl)
+        desk.make_default()
+        desk.render()
+        self.assertEqual(desk.scene_button.words(), "밤")
+        # 되돌리기 after a key: the default output before, marked the same way.
+        made.clear()
+        book.overwrite("밤", replace_setup(book.scene("밤").setup, app_output=speakers))
+        desk.clear_scene_undo()
+        with patch.object(theme, "motion", return_value=False):
+            desk.scene_key(2)
+        self.assertEqual(made, ["speakers"])
+        desk.marks.timer.timeout.emit()
+        with patch.object(theme, "motion", return_value=False):
+            desk.undo_scene()
+        self.assertEqual((made, desk.windows_default()), (["speakers", "jbl"], jbl))
+        self.assertEqual(desk.windows_card.flashes, {None: (theme.CHROME, 1.0)})
+        desk.marks.timer.timeout.emit()
+        # A load that leaves 앱 소리 출력 as it is never marks its card.
+        book.overwrite("게임", replace_setup(book.scene("게임").setup, app_output="",
+                                           record=("none", "raw", "same")))
+        desk.clear_scene_undo()
+        made.clear()
+        with patch.object(theme, "motion", return_value=False):
+            desk.scene_key(1)
+        self.assertEqual((made, desk.windows_card.flashes), ([], {}))
+        self.assertEqual(desk.summary.flashes, {2: (None, 1.0)})
+
     def test_every_scene_notice_shows_its_point_at_1280(self):
         """At 1280 the notice has about 260 px (less beside 되돌리기): each scene notice
         shows whole or as one of its short forms, never cut with …; the whole is the
@@ -1232,6 +1510,8 @@ class ConsoleSceneTests(unittest.TestCase):
         long = "아주 긴 이름의 다섯 번째 장면이에요"
         outcomes = [ui_scenes.Outcome(failed=("voice",)), ui_scenes.Outcome(failed=("share", "record")),
                     ui_scenes.Outcome(failed=("mic", "voice", "local", "share")),
+                    ui_scenes.Outcome(failed=("app_output",)),
+                    ui_scenes.Outcome(failed=("app_output", "share")),
                     ui_scenes.Outcome(gone=("JBL Tour Pro 3",)), ui_scenes.Outcome(keyfind=True)]
         texts = [ui_scenes.recalled_text(o, done) for o in outcomes
                  for done in ("불러왔습니다", "되돌렸습니다")]

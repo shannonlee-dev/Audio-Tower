@@ -201,7 +201,7 @@ SCENE_ORDER_NOTE = ("장면을 다른 자리로 끌거나, 고른 뒤 Alt+↑↓
 # How long a scene loaded off 소리 길 waits to mark what it changed there: as long as its
 # notice would stay. Later, the board shows the setup without marks.
 MARKS_WAIT_S = 8.0
-SCENE_NOTE = "마이크, 듣는 장치, 가상 마이크로 보내기, Chrome 공유와 녹화 소리 설정을 저장합니다. 튠은 저장하지 않으며, 장면을 불러와도 바뀌지 않습니다."
+SCENE_NOTE = "마이크, 듣는 장치, 가상 마이크로 보내기, Chrome 공유, 녹화 소리 설정과 앱 소리 출력을 저장합니다. 튠은 저장하지 않으며, 장면을 불러와도 바뀌지 않습니다."
 
 
 def label(text="", kind=None, tone=None, parent=None) -> QLabel:
@@ -1320,9 +1320,24 @@ class Console:
         if self.hub_note.text() != hub:
             self.hub_note.setText(hub)
 
-    def make_default(self):
+    def windows_outputs(self):
+        """The devices 앱 소리 출력's popup offers, by their Windows names ([] before the
+        list is read)."""
+        rows = self.endpoints.items.values() if self.endpoints else ()
+        return [d.name for d in self.default_choices(rows)]
+
+    def windows_default(self):
+        """앱 소리 출력: the Windows default output's name ("" before the list is read)."""
+        rows = self.endpoints.items.values() if self.endpoints else ()
+        return next((d.name for d in self.default_choices(rows) if d.default), "")
+
+    def make_default(self, name=None):
+        """앱 소리 출력's popup: make the device picked there (or name, for a scene's recall)
+        the Windows default output. The list knows it at once; the roles are read again on
+        the next tick."""
         rows = list(self.endpoints.items.values()) if self.endpoints else []
-        row = next((d for d in self.default_choices(rows) if d.name == self.default_output.get()), None)
+        name = self.default_output.get() if name is None else name
+        row = next((d for d in self.default_choices(rows) if d.name == name), None)
         if row is None or row.default:
             return
         try:
@@ -1330,6 +1345,10 @@ class Console:
         except OSError as exc:
             text, detail = explain(exc, "장치 연결을 확인하고 다시 시도하세요.")
             messagebox.showerror("기본 출력 변경 실패", text, parent=self.root, detail=detail)
+        else:
+            for d in rows:
+                if not d.capture:
+                    d.default = d is row
         self.refresh_at = 0  # re-read the roles now; the mic and its engine stay as they are
 
     # --- dialogs ---------------------------------------------------------------------------
@@ -1573,10 +1592,18 @@ class Console:
             self.clear_scene_undo()
         before, seen = capture(self), self.shown()
         text = load()
+        self.left_switch(before, capture(self))
         self.say(text, tone="amber")
         self.render()
         self.mark_scene(before, capture(self), seen)
         return text
+
+    def left_switch(self, before, after):
+        """A load that placed my voice's device or 앱 소리 출력 ends 튠 → 기본 출력's switch:
+        my voice is where the scene puts it, with no way back to draw (the map would keep
+        the old device as the switch's home when the new default is my device)."""
+        if (before.local, before.app_output) != (after.local, after.app_output):
+            self.voice_home, self.voice_home_undo = "", ""
 
     def finish_scene(self):
         """A scene loaded with a device missing, once that device is back: the rest of it,
@@ -1585,6 +1612,7 @@ class Console:
         done = self.scenes.finish(self)
         if done is None:
             return False
+        self.left_switch(done.before, done.after)
         self.say(done.text, tone="quiet")
         self.render()
         self.mark_scene(done.before, done.after, seen)
@@ -1595,7 +1623,8 @@ class Console:
         -> (what it names, whether its switch is on): the 마이크 popup and 내 목소리's switch,
         the 가상 마이크 and Chrome 공유 switches (each on only for what really runs), each
         듣는 장치 row's device and 목소리 switch (a row with no switch, such as 출력 장치
-        없음, is never on) and 녹화 소리's picks. Read from the widgets, so off 소리 길 it is
+        없음, is never on), 앱 소리 출력's popup (on while it names a device: Windows always
+        plays to its default) and 녹화 소리's picks. Read from the widgets, so off 소리 길 it is
         the board as last drawn."""
         rows = self.output_card.rows
 
@@ -1608,11 +1637,13 @@ class Console:
                 (self.chrome_card, None): ("", self.share.isChecked()),
                 (self.output_card, 0): row(0, self.local),
                 (self.output_card, 1): row(1, self.branch),
+                (self.windows_card, None): (self.default_output.get(),
+                                            bool(self.default_output.get())),
                 (self.summary, 2): (tuple(self.record_picks()), False)}
 
     # The colour a part's mark takes when its line turned on (white, None, when it went off).
     MARK_COLORS = {"voice": VOICE, "virtual": VIRTUAL, "chrome": VIRTUAL, "lane0": VOICE,
-                   "lane1": VOICE, "record": None}
+                   "lane1": VOICE, "windows": CHROME, "record": None}
 
     def scene_marks(self, before, after, seen, now):
         """(widget, region) -> colour for what a load changed, where 소리 길 shows it: the
@@ -1634,6 +1665,7 @@ class Console:
             (self.chrome_card, None): ("chrome", before.share != after.share),
             (self.output_card, 0): ("lane0", hears[0] != hears[1] or before.local != after.local),
             (self.output_card, 1): ("lane1", before.mirror != after.mirror),
+            (self.windows_card, None): ("windows", before.app_output != after.app_output),
             (self.summary, 2): ("record", before.record != after.record),
         }
         marks = {}

@@ -2,8 +2,9 @@
 
 A scene holds where sound goes, never how the voice sounds: the microphone, the devices my
 voice is heard on (the first 듣는 장치 row and 동시 듣기), where my voice is sent (듣는 장치,
-가상 마이크 or both), the Chrome share and 녹화 소리's three picks. The tune (preset, beat key,
-원음, 믹스) is not part of it, so recalling a scene never changes the tune.
+가상 마이크 or both), the Chrome share, 녹화 소리's three picks and the Windows default output
+(앱 소리 출력: where Chrome and the other apps play). The tune (preset, beat key, 원음, 믹스)
+is not part of it, so recalling a scene never changes the tune.
 
 Devices are kept by their Windows names without the pickers' marks (" (기본)"), so a scene
 still finds a device after Windows moves its default. This module only describes; reading
@@ -38,6 +39,9 @@ class Setup:
     mirror: str = ""       # 동시 듣기: one more device my voice is heard on, "" for none
     share: bool = False    # Chrome 공유 to the virtual mic
     record: tuple = RECORD_DEFAULT  # 녹화 소리: (녹음할 오디오, 녹화 마이크, 팀원 목소리 출처)
+    # 앱 소리 출력: the Windows default output by its Windows name. "" (a scene saved before
+    # it was kept, or with no list read) leaves the default output as it is.
+    app_output: str = ""
 
     def without(self, *parts: str) -> Setup:
         """This setup with the parts that cannot run now left out: "local" (its device is
@@ -113,7 +117,8 @@ def to_data(scenes) -> list:
     """Scenes as JSON-ready dicts, each with its slot (0 for no number)."""
     return [{"name": s.name, "slot": s.slot, "mic": s.setup.mic, "voice": s.setup.voice,
              "local": s.setup.local, "mirror": s.setup.mirror, "share": s.setup.share,
-             "record": dict(zip(("audio", "mic", "chat"), s.setup.record, strict=True))}
+             "record": dict(zip(("audio", "mic", "chat"), s.setup.record, strict=True)),
+             "app_output": s.setup.app_output}
             for s in scenes]
 
 
@@ -154,7 +159,8 @@ def from_data(data) -> list:
             mirror=_text(item.get("mirror")),
             share=item.get("share") is True,
             record=(_pick(record.get("audio"), RECORD_AUDIO), _pick(record.get("mic"), RECORD_MIC),
-                    _pick(record.get("chat"), RECORD_CHAT)))
+                    _pick(record.get("chat"), RECORD_CHAT)),
+            app_output=_text(item.get("app_output")))
         slot = item.get("slot") if not old else len(scenes) + 1
         taken = {s.slot for s in scenes}
         if type(slot) is not int or not 1 <= slot <= SHORTCUTS or slot in taken:

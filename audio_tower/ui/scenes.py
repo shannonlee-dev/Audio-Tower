@@ -1,7 +1,8 @@
 """장면 on the console: read the setup the app is in (capture) and recall a saved one through
 the calls the owner's own clicks make: the 마이크 popup, 장치 추가, the lines to 듣는 장치 and
-가상 마이크, the 동시 듣기 branch, the Chrome share switch and 녹화 소리's popups. A recalled
-scene therefore behaves exactly as clicking it would, and the tune is never touched.
+가상 마이크, the 동시 듣기 branch, 앱 소리 출력's popup (the Windows default output), the
+Chrome share switch and 녹화 소리's popups. A recalled scene therefore behaves exactly as
+clicking it would, and the tune is never touched.
 
 desk is the console (qtui.console.Console). Nothing here imports Qt, so the rules are tested
 with a stand-in desk."""
@@ -67,7 +68,7 @@ WAIT = {
 }
 # A part of a scene, as the notice names it when it could not be applied.
 PARTS = {"mic": "마이크", "voice": "목소리 송출", "local": "듣는 장치", "mirror": "동시 듣기",
-         "share": "Chrome 공유", "record": "녹화 소리 설정"}
+         "app_output": "앱 소리 출력", "share": "Chrome 공유", "record": "녹화 소리 설정"}
 CABLE = "가상 마이크"  # the device a scene sends to, named as its card names it
 UNSAVED = Notice("설정 파일에 쓸 수 없어 장면이 이번 실행에만 남습니다.", "장면이 이번 실행에만 남습니다.")
 KEYFIND_STOPPED = Notice("Chrome 공유를 켜려고 키 찾기 분석을 멈췄습니다.", "키 찾기 분석을 멈췄습니다.")
@@ -90,7 +91,13 @@ def capture(desk) -> Setup:
     mirror = app.mirror_output if voice == "local" else ""
     return Setup(mic=bare_name(v.mic.get()), voice=voice, local=bare_name(app.local_output or ""),
                  mirror=bare_name(mirror), share=bool(desk.stereo.active),
-                 record=tuple(desk.record_picks()))
+                 record=tuple(desk.record_picks()), app_output=desk.windows_default())
+
+
+def held(setup: Setup, now: Setup) -> Setup:
+    """setup as it holds against now: a scene that names no 앱 소리 출력 (one saved before it
+    was kept) leaves the default output as it is, so any default output is in it."""
+    return setup if setup.app_output else replace(setup, app_output=now.app_output)
 
 
 # off: the mic stays on its own; the voice is only neither heard nor sent.
@@ -113,13 +120,15 @@ def describe(setup: Setup, device=lambda name: name) -> list:
     record = (audio if setup.record[0] == "none"
               else f"{audio}, 녹화 마이크 {mic}, 팀원 목소리 출처 {chat}")
     return [("마이크", setup.mic or "없음"), ("내 목소리", VOICE_WORDS[setup.voice]),
-            ("듣는 장치", local), ("Chrome 공유", "켜짐" if setup.share else "꺼짐"),
-            ("녹화 소리", record)]
+            ("듣는 장치", local),
+            ("앱 소리 출력", device(setup.app_output) if setup.app_output else "바꾸지 않음"),
+            ("Chrome 공유", "켜짐" if setup.share else "꺼짐"), ("녹화 소리", record)]
 
 
 # One part of a setup as the owner reads it, for what a recall would change and for what
 # changed since one: (part, words for each value). Riskiest first: my voice to the virtual
-# mic (what voice chat hears), the share, then what I hear, then the 녹화 소리 picks.
+# mic (what voice chat hears), the share, then what I hear (my voice, then the apps' sound
+# on 앱 소리 출력), then the 녹화 소리 picks.
 RECORD_PARTS = ("녹음할 오디오", "녹화 마이크", "팀원 목소리 출처")
 
 
@@ -137,6 +146,7 @@ def _parts(setup: Setup, device) -> list:
             ("hear", "내 목소리 듣기", _on(setup.voice in ("local", "both"))),
             ("local", "듣는 장치", device(setup.local) if setup.local else "없음"),
             ("mirror", "동시 듣기", device(setup.mirror) if setup.mirror else "꺼짐"),
+            ("app_output", "앱 소리", device(setup.app_output) if setup.app_output else "없음"),
             ("mic", "마이크", setup.mic or "없음"),
             *record]
 
@@ -148,20 +158,22 @@ def differences(scene: Setup, now: Setup, device=lambda name: name) -> list:
         scene = replace(scene, mic=now.mic)
     if not scene.local:
         scene = replace(scene, local=now.local)
+    scene = held(scene, now)
     return [(key, part, want, have) for (key, part, want), (_, _, have)
             in zip(_parts(scene, device), _parts(now, device), strict=True) if want != have]
 
 
 def change_words(key, part, words, receivers=None) -> str:
     """One part as it would become: Chrome 공유 켜짐, 듣는 장치 JBL Tour Pro 3으로,
-    녹음할 오디오: 모두. My voice to the virtual mic names who hears it there now (Discord로
-    가는 목소리 꺼짐), the question before a load is whether it cuts my voice to them."""
+    앱 소리: JBL Tour Pro 3, 녹음할 오디오: 모두. My voice to the virtual mic names who hears
+    it there now (Discord로 가는 목소리 꺼짐), the question before a load is whether it cuts
+    my voice to them."""
     if key == "send":
         who = listeners_name(receivers) or "가상 마이크"
         return f"{who}{toward(who)} 가는 목소리 {words}"
     if key in ("local", "mic") or (key == "mirror" and words != "꺼짐"):
         return f"{part} {words}{toward(words)}"
-    if key.startswith("record"):
+    if key.startswith("record") or key == "app_output":
         return f"{part}: {words}"
     return f"{part} {words}"
 
@@ -183,10 +195,20 @@ def planned(desk, setup: Setup) -> tuple:
     if setup.mirror and _output(app, setup.mirror) is None:
         gone.append(setup.mirror)
         parts.append("mirror")
+    if setup.app_output and setup.app_output not in desk.windows_outputs():
+        _leave(gone, setup.app_output)
+        parts.append("app_output")
     target = setup.without(*parts)
     target = replace(target, mic=now.mic if setup.mic in gone or not setup.mic else target.mic,
-                     local=now.local if setup.local in gone or not setup.local else target.local)
+                     local=now.local if setup.local in gone or not setup.local else target.local,
+                     app_output=now.app_output if "app_output" in parts else target.app_output)
     return target, tuple(gone)
+
+
+def _leave(gone, name) -> None:
+    """A device not connected, named once (my device is often also 앱 소리 출력)."""
+    if name not in gone:
+        gone.append(name)
 
 
 def would_change(desk, setup: Setup, device=lambda name: name, receivers=None) -> list:
@@ -218,7 +240,7 @@ def connected(desk, name) -> bool:
     if name == CABLE:
         return desk.view.cable_index is not None
     return (name in (bare_name(n) for n in desk.view.mic["values"])
-            or _output(desk.app, name) is not None)
+            or _output(desk.app, name) is not None or name in desk.windows_outputs())
 
 
 @dataclass(frozen=True)
@@ -238,8 +260,12 @@ def recall(desk, setup: Setup) -> Outcome:
     console's or controller's own handler. A device that is not connected leaves out what
     needs it (my voice is never moved to a device the scene does not name) and the rest is
     applied. The order: the mic (it lists the outputs), my device, what frees the engine's
-    second output (동시 듣기 off, the share off), my voice line by line, 동시 듣기, the share,
-    녹화 소리. Expects the controller idle (SceneBook.recall checks)."""
+    second output (동시 듣기 off, the share off), my voice line by line, 동시 듣기, 앱 소리
+    출력, the share, 녹화 소리. 앱 소리 출력 moves only the apps' sound (my voice plays on the
+    devices named above whatever Windows' default is), so it comes once my voice is where the
+    scene puts it, and before the share, so Chrome is on its device before its sound is sent.
+    A scene that names no 앱 소리 출력 leaves it as it is. Expects the controller idle
+    (SceneBook.recall checks)."""
     app, v = desk.app, desk.view
     gone, parts = [], []
     names = [bare_name(n) for n in v.mic["values"]]
@@ -261,6 +287,9 @@ def recall(desk, setup: Setup) -> Outcome:
     if setup.mirror and _output(app, setup.mirror) is None:
         gone.append(setup.mirror)
         parts.append("mirror")
+    if setup.app_output and setup.app_output not in desk.windows_outputs():
+        _leave(gone, setup.app_output)
+        parts.append("app_output")
     target = setup.without(*parts)
 
     # Free the second output first: the lit 동시 듣기 branch's click, the share's switch.
@@ -283,6 +312,9 @@ def recall(desk, setup: Setup) -> Outcome:
         index = next((i for i, label in app.outputs if bare_name(label) == target.mirror), None)
         if index is not None:
             app.restart_monitor(mirror=index)  # as 다시 켜기 brings 동시 듣기 back
+    if ("app_output" not in parts and target.app_output
+            and desk.windows_default() != target.app_output):
+        desk.make_default(target.app_output)  # 앱 소리 출력's popup
     keyfind = False
     if target.share and not desk.stereo.active:
         # The share takes the DLL's one loopback: 키 찾기 stops listening first, as for a take.
@@ -294,9 +326,11 @@ def recall(desk, setup: Setup) -> Outcome:
     after = capture(desk)
     # What the scene meant to leave as it is (a device not connected) is not a failure.
     meant = replace(target, mic=after.mic if setup.mic in gone or not setup.mic else target.mic,
-                    local=after.local if setup.local in gone or not setup.local else target.local)
-    failed = tuple(part for part in ("mic", "voice", "local", "mirror", "share", "record")
-                   if getattr(after, part) != getattr(meant, part))
+                    local=after.local if setup.local in gone or not setup.local else target.local,
+                    app_output=after.app_output if "app_output" in parts else target.app_output)
+    fits = held(meant, after)
+    failed = tuple(part for part in ("mic", "voice", "local", "mirror", "app_output", "share",
+                                     "record") if getattr(after, part) != getattr(fits, part))
     return Outcome(tuple(gone), failed, keyfind, meant)
 
 
@@ -556,13 +590,23 @@ class SceneBook:
         if scene is None:
             return "", False
         now = capture(desk)
-        return scene.name, now == scene.setup or bool(self._left_out(scene, now))
+        return scene.name, now == held(scene.setup, now) or bool(self._left_out(scene, now))
 
     def _left_out(self, scene, now) -> tuple:
         partial = self.partial
-        if partial and partial.name == scene.name and now == partial.meant and now != scene.setup:
+        if (partial and partial.name == scene.name and now == self._meant(scene, now)
+                and now != held(scene.setup, now)):
             return partial.gone
         return ()
+
+    def _meant(self, scene, now) -> Setup:
+        """What the active scene's partial recall meant to leave, as it holds against now.
+        Windows often makes a device the default output as it connects: 앱 소리 출력 on the
+        scene's own device is no change by hand."""
+        meant = held(self.partial.meant, now)
+        if now.app_output and now.app_output == scene.setup.app_output:
+            meant = replace(meant, app_output=now.app_output)
+        return meant
 
     def drift(self, desk, device=lambda name: name) -> list:
         """What changed by hand since the active scene, one line each ([] while the app is
@@ -571,8 +615,9 @@ class SceneBook:
         if scene is None:
             return []
         partial = self.partial
-        setup = partial.meant if partial and partial.name == scene.name else scene.setup
-        if capture(desk) == setup:
+        now = capture(desk)
+        setup = self._meant(scene, now) if partial and partial.name == scene.name else scene.setup
+        if now == held(setup, now):
             return []
         return drift_lines(desk, setup, device)
 
