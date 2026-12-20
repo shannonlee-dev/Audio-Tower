@@ -146,6 +146,14 @@ class SideItem(QPushButton):
         self.setProperty("on", "false")
         self.neighbours: list[SideItem] = []
         self.compact = False
+        self.tip = f"{text} ({shortcut})"
+        # Work the view does while another is on screen (키 찾기 listening, or its answer not
+        # seen yet): a 14 px ring in apps blue at the row's end, in the glyph's place on the
+        # rail. It sits over the row, so nothing in the row moves when it comes or goes.
+        self.busy = ""  # what the ring says: "" none, or its words (키 찾는 중)
+        self.busy_ring = Ring(14, "chrome", parent=self)
+        self.busy_ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.busy_ring.hide()
         self.plate = 0.0  # the selection plate's strength, 0 to 1
         self._fade = None  # (began, from, to, seconds)
         self.motion = Motion(self._step)
@@ -157,13 +165,46 @@ class SideItem(QPushButton):
             # (the focus ring's keyfocus) never shrinks a rail row back to a sidebar row's.
             polish(self, compact=compact)
             self.setFixedHeight(RAIL_ROW if compact else ROW_HEIGHT)
+            self._place_busy()
             self.update()
+
+    def set_busy(self, words: str = "", fraction: float = 0.0) -> None:
+        """The row's ring: words (키 찾는 중, 키 찾기 결과 있음) and how full it is (the
+        settling while listening, closed for an answer waiting); "" takes it away. The words
+        join the row's tooltip and accessible description."""
+        if words:
+            self.busy_ring.set_fraction(fraction)
+        if words != self.busy:
+            self.busy = words
+            self.busy_ring.setVisible(bool(words))
+            self._describe()
+            self.update()  # the rail's glyph gives the ring its place
+
+    def _describe(self) -> None:
+        on = self.property("on") == "true"
+        said = ", ".join(w for w in ("선택됨" if on else "", self.busy) if w)
+        if self.accessibleDescription() != said:
+            self.setAccessibleDescription(said)
+        tip = f"{self.tip}\n{self.busy}" if self.busy else self.tip
+        if self.toolTip() != tip:
+            self.setToolTip(tip)
+
+    def _place_busy(self) -> None:
+        size = self.busy_ring.width()
+        if self.compact:  # the glyph's place, centred on it
+            self.busy_ring.move(round((self.width() - size) / 2), RAIL_TOP + (GLYPH - size) // 2)
+        else:  # the row's end, on its middle
+            self.busy_ring.move(self.width() - 10 - size, (self.height() - size) // 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_busy()
 
     def set_on(self, on: bool) -> None:
         value = "true" if on else "false"
         if self.property("on") != value:
             self.setProperty("on", value)
-            self.setAccessibleDescription("선택됨" if on else "")
+            self._describe()
             goal = 1.0 if on else 0.0
             if moving(self):
                 self._fade = (time.monotonic(), self.plate, goal,
@@ -216,11 +257,12 @@ class SideItem(QPushButton):
             p.drawRoundedRect(rect, theme.CONTROL_RADIUS, theme.CONTROL_RADIUS)
         if key_focus(self):
             focus_ring(p, rect, theme.CONTROL_RADIUS)
-        p.save()
-        left = (self.width() - GLYPH) / 2 if self.compact else 10
-        p.translate(left, RAIL_TOP if self.compact else (self.height() - GLYPH) / 2)
-        _glyph_path(p, self.key, QColor(WHITE if on else QUIET))
-        p.restore()
+        if not (self.compact and self.busy):  # on the rail, the ring stands in the glyph's place
+            p.save()
+            left = (self.width() - GLYPH) / 2 if self.compact else 10
+            p.translate(left, RAIL_TOP if self.compact else (self.height() - GLYPH) / 2)
+            _glyph_path(p, self.key, QColor(WHITE if on else QUIET))
+            p.restore()
         if self.compact:
             # The name sits in a fixed two-line slot under the glyph, centred in it, so a
             # one-line name (소리 길) and a wrapped one (앱별 / 믹서) share one middle: no
@@ -240,6 +282,10 @@ class SideItem(QPushButton):
         p.drawText(rect.adjusted(10 + GLYPH + 9, 0, -8, 0),
                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), self.text())
         p.end()
+
+
+# What 키 찾기 is doing while another page is on screen, as its row and the status say it.
+FINDING = {"listening": "키 찾는 중", "answer": "키 찾기 결과 있음"}
 
 
 class Sidebar(QWidget):
@@ -271,6 +317,8 @@ class Sidebar(QWidget):
         self.foot = foot = section("상태")
         foot.setContentsMargins(10, 0, 0, 8)
         column.addWidget(foot)
+        self.aside = ""  # work going on off its page (set_finding), for a screen reader
+        self.said = ""
         self.status_row = status = QHBoxLayout()
         status.setContentsMargins(10, 0, 6, 0)
         status.setSpacing(8)
@@ -332,9 +380,27 @@ class Sidebar(QWidget):
         self.more.configure(text=more.replace("\n", ", "), tone=more_tone or "quiet")
         self.ring.set_role(role)
         self.ring.set_fraction(fraction if role else 0.0)
-        self.ring.setAccessibleDescription(text)
+        self.said = text
+        self._describe()
         if self.ring.toolTip() != text:
             self.ring.setToolTip(text)
+
+    def _describe(self) -> None:
+        said = "\n".join(w for w in (self.said, self.aside) if w)
+        self.ring.setAccessibleDescription(said)
+        self.status.setAccessibleDescription(said)
+
+    def set_finding(self, kind=None, fraction: float = 0.0) -> None:
+        """키 찾기 at work off its page: listening (kind "listening", fraction its settling) or
+        an answer not seen yet ("answer"); None while there is nothing to show. Its row (and
+        its place on the rail) holds the ring; the status's description says it."""
+        words = FINDING.get(kind, "")
+        item = self.items.get("keyfind")
+        if item is not None:
+            item.set_busy(words, 1.0 if kind == "answer" else fraction)
+        if words != self.aside:
+            self.aside = words
+            self._describe()
 
 
 class HelpButton(QPushButton):
@@ -408,15 +474,19 @@ class Toolbar(QWidget):
         if self.title.text() != text:
             self.title.setText(text)
 
-    def show_status(self, text: str, tone: str, role=None, fraction: float = 0.0) -> None:
-        """The same status as the sidebar's footer, on one line (shown while it is folded)."""
+    def show_status(self, text: str, tone: str, role=None, fraction: float = 0.0,
+                    aside: str = "") -> None:
+        """The same status as the sidebar's footer, on one line (shown while it is folded);
+        aside: work going on off its page (키 찾는 중), for a screen reader."""
         self.words.configure(text=text.replace("\n", ", "))
         polish_tone = {"red": "red"}.get(tone) or ""
         if self.words.property("tone") != polish_tone:
             polish(self.words, tone=polish_tone)
         self.ring.set_role(role)
         self.ring.set_fraction(fraction if role else 0.0)
-        self.ring.setAccessibleDescription(text)
+        said = "\n".join(w for w in (text, aside) if w)
+        self.ring.setAccessibleDescription(said)
+        self.words.setAccessibleDescription(said)
 
     def add(self, widget, gap: int = 0) -> None:
         if gap:
@@ -570,11 +640,12 @@ class SceneButton(QPushButton):
 class SceneRow(QWidget):
     """A row of the 장면 menu, as a macOS menu item with a subtitle: the scene's name (with
     its check while the app is in it) and its Ctrl+Shift key, and under it, in quiet 11 px,
-    what choosing it would change right now (지금과 같음 when nothing would). The changes run
-    to MAX_LINE and then on to a second line, broken between two changes; only what two
-    lines cannot hold is cut with …. A change that cuts my voice to the virtual mic's
-    listeners, or a part left out for a device not connected, is in yellow: a risky load
-    shows before it happens.
+    what choosing it would change right now (지금과 같음 when nothing would): the changes
+    given (the console gives the one that matters most) and, with more, 외 N개 for the rest,
+    which the row's tooltip lists. The changes run to MAX_LINE and then on to a second line,
+    broken between two changes; only what two lines cannot hold is cut with …. A change
+    that cuts my voice to the virtual mic's listeners, or a part left out for a device not
+    connected, is in yellow: a risky load shows before it happens.
 
     The menu keeps the row's behaviour: it is transparent to the mouse, so the menu hovers,
     triggers and shows the action's tooltip as for its own rows, and the row draws the
@@ -584,11 +655,12 @@ class SceneRow(QWidget):
     MAX_LINE = 520  # the widest a line of changes asks the menu to be; past it, a second line
     LINES = 2  # the most lines of changes; past them the last is cut
 
-    def __init__(self, menu, action, name, keys, changes, checked=False):
+    def __init__(self, menu, action, name, keys, changes, checked=False, more=0):
         super().__init__(menu)
         self.menu, self.action = menu, action
         self.name, self.keys, self.checked = name, keys, checked
         self.changes = list(changes) or [("지금과 같음", False)]
+        self.more = more if changes else 0  # changes not shown, counted after the last
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.font, self.small = theme.font(13), theme.font(11)
         big, little = QFontMetrics(self.font), QFontMetrics(self.small)
@@ -604,7 +676,8 @@ class SceneRow(QWidget):
         return QSize(self.LEFT + max(head, min(self.MAX_LINE, line)) + self.RIGHT, self.height())
 
     def line(self) -> str:
-        return ", ".join(words for words, _ in self.changes)
+        return ", ".join(words for words, _ in self.changes) + (
+            f" 외 {self.more}개" if self.more else "")
 
     def wrap(self, width) -> list[list[tuple[str, bool]]]:
         """The changes as at most LINES lines of (words, risky) pieces no wider than width:
@@ -612,8 +685,10 @@ class SceneRow(QWidget):
         space), and what the last line cannot hold is cut with …."""
         little = QFontMetrics(self.small)
         last = len(self.changes) - 1
-        todo = [(words + (", " if index < last else ""), risky)
+        todo = [(words + (", " if index < last else " " if self.more else ""), risky)
                 for index, (words, risky) in enumerate(self.changes)]
+        if self.more:
+            todo.append((f"외 {self.more}개", False))
         lines, pieces, x = [], [], 0
         while todo:
             text, risky = todo.pop(0)

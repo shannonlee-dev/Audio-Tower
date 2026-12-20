@@ -286,6 +286,19 @@ class ElidedTests(unittest.TestCase):
         label = self.label("스피커", mode=Qt.TextElideMode.ElideMiddle)
         self.assertEqual((label.text(), label.toolTip()), ("스피커", ""))
 
+    def test_a_list_too_long_is_summed_up_instead_of_cut(self):
+        whole = "내 목소리, Chrome, Spotify, Discord"
+        label = self.label(whole)
+        label.configure(brief="앱 3개")
+        self.assertEqual((label.text(), label.toolTip()), ("앱 3개", whole))
+        from audio_tower.qtui.app_mixer import Elided
+
+        wide = Elided()  # room for the whole list: the list itself
+        self.addCleanup(wide.deleteLater)
+        wide.resize(600, 20)
+        wide.configure(text=whole, brief="앱 3개")
+        self.assertEqual((wide.text(), wide.toolTip()), (whole, ""))
+
 
 class IdleKnobTests(unittest.TestCase):
     def test_a_disabled_switch_draws_the_bundled_idle_ring(self):
@@ -417,6 +430,46 @@ class MacPartsTests(unittest.TestCase):
         self.assertTrue(bar.status.isHidden())
         self.assertEqual(bar.items["map"].accessibleName(), "소리 길")  # still named
         self.assertIn("녹음 중 00:02", bar.ring.toolTip())
+
+    def test_key_finding_off_its_page_shows_on_its_row(self):
+        """키 찾기 listening on another page, or its answer not seen yet: a 14 px apps-blue
+        ring on its row (in the glyph's place on the rail), said in the status's
+        description; nothing in the row moves."""
+        from types import SimpleNamespace
+
+        from audio_tower.qtui.shell import Sidebar
+
+        owner = SimpleNamespace(show_map=lambda: None, show_keyfind=lambda: None)
+        bar = Sidebar((("map", "소리 길", "show_map"), ("keyfind", "키 찾기", "show_keyfind")), owner)
+        self.addCleanup(bar.deleteLater)
+        bar.resize(bar.width(), 600)
+        bar.show()
+        QApplication.processEvents()
+        row = bar.items["keyfind"]
+        ring = row.busy_ring
+        place = row.geometry()
+        self.assertTrue(ring.isHidden())
+        bar.show_status("마이크와 공유 꺼짐", "quiet")
+        bar.set_finding("listening", .4)
+        self.assertFalse(ring.isHidden())
+        self.assertEqual((ring.size, ring.role, ring.target), (14, "chrome", .4))
+        self.assertEqual(ring.geometry().right(), row.width() - 11)  # at the row's end
+        self.assertEqual(row.accessibleDescription(), "키 찾는 중")
+        self.assertIn("키 찾는 중", row.toolTip())
+        self.assertEqual(bar.ring.accessibleDescription(), "마이크와 공유 꺼짐\n키 찾는 중")
+        bar.set_finding("answer")
+        self.assertEqual(ring.target, 1.0)  # closed: an answer waits
+        self.assertEqual(bar.status.accessibleDescription(), "마이크와 공유 꺼짐\n키 찾기 결과 있음")
+        bar.set_compact(True)
+        QApplication.processEvents()
+        self.assertEqual(ring.geometry().center().x(), row.rect().center().x())  # the glyph's place
+        bar.set_finding(None)
+        self.assertTrue(ring.isHidden())
+        self.assertEqual((row.accessibleDescription(), row.toolTip()), ("", "키 찾기 (Ctrl+2)"))
+        self.assertEqual(bar.ring.accessibleDescription(), "마이크와 공유 꺼짐")
+        bar.set_compact(False)
+        QApplication.processEvents()
+        self.assertEqual(row.geometry(), place)
 
 
 @unittest.skipIf(QApplication is None, "PySide6 required")
@@ -643,3 +696,32 @@ class HushTests(unittest.TestCase):
         hush.hold(False)
         self.assertFalse(hush.effect.isEnabled())
         self.assertEqual(hush.effect.opacity(), 1.0)
+
+    def test_a_hushed_part_keeps_its_sentence_readable(self):
+        """What the part says stays at its own colour; the rest dims with the part."""
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QLabel, QVBoxLayout
+
+        from audio_tower.qtui.kit import Hush
+
+        QApplication.instance() or QApplication([])
+        part = QWidget()
+        self.addCleanup(part.deleteLater)
+        box = QVBoxLayout(part)
+        said, other = QLabel("VB-CABLE"), QLabel("VB-CABLE")
+        for words in (said, other):
+            words.setStyleSheet("color: #98989d; font-size: 30px; font-weight: bold")
+            box.addWidget(words)
+        part.resize(260, 160)
+        part.show()
+        QApplication.processEvents()
+        Hush(part, (said,)).hold(True)
+        image = part.grab().toImage()
+
+        def brightest(words):
+            r = words.geometry()
+            return max(QColor(image.pixel(x, y)).red()
+                       for x in range(r.left(), r.right()) for y in range(r.top(), r.bottom()))
+
+        self.assertEqual(brightest(said), 0x98)
+        self.assertLess(brightest(other), 0x98 * .5)

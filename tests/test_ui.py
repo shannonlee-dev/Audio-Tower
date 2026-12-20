@@ -1008,9 +1008,9 @@ class ModeTests(unittest.TestCase):
 
         self.assertLess(left(view.canvas), left(view.pitch_canvas))
         self.assertLess(left(view.pitch_canvas), left(view.library.frame))
-        # One top line for the 음정 and 튠 headers. 음정 and 테이크 end on one bottom line, the
-        # page's bottom margin, under the settings column: a taller window gives its height
-        # to them (the pitch tracks and the takes), not to an empty band under the page.
+        # One top line for the 음정 and 튠 headers. 튠, 음정 and 테이크 end on one bottom line,
+        # the page's bottom margin: a taller window gives its height to them (the pitch tracks
+        # and the takes), not to an empty band under the page.
         def y(widget, bottom=False):
             return widget.mapTo(self.root, QPoint(0, widget.height() if bottom else 0)).y()
 
@@ -1027,7 +1027,10 @@ class ModeTests(unittest.TestCase):
             last = y(view.pitch_card, True)
             self.assertEqual(y(view.library.frame, True), last, size)
             self.assertEqual(y(view.body, True) - last, round(24 * view.scale), size)
-            self.assertGreaterEqual(last, y(view.tune_group, True), size)
+            self.assertEqual(y(view.tune_group, True), last, size)
+            # The tune note sits at the group's foot, inside it.
+            self.assertTrue(view.tune_group.isAncestorOf(view.status_label), size)
+            self.assertLessEqual(last - y(view.tune_notes, True), 2, size)  # inside its edge
             heights[size] = view.pitch_card.height()
         self.assertEqual(heights[(1840, 940)] - heights[(1280, 760)], 180)
         self.assertGreater(len(view.pitch_history), 3)

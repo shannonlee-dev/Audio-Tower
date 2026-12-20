@@ -74,11 +74,13 @@ from ..ui.routing import (
     cable_pair,
     capture_off,
     listen_part,
+    listeners_name,
     obj,
     record_part,
     record_rows,
     routing,
     send_part,
+    subject,
     toward,
 )
 from ..ui.scenes import (
@@ -581,7 +583,7 @@ class Console:
         centre.addWidget(content, 1)
         centre.addStretch(0)
         column = self.map_column = QVBoxLayout(content)
-        column.setContentsMargins(28, 8, 28, 28)
+        column.setContentsMargins(28, self.MAP_TOP, 28, 28)
         column.setSpacing(0)
         # The page's one warning line: the cause the system reports first, or what the page
         # does. Yellow (or red for an error) only when there is something to fix.
@@ -638,18 +640,27 @@ class Console:
         self._tab_order()
         return page
 
-    # Under the warning line, over the column names: the line is the board's caption, not
-    # one of its labels. A short window closes it up with the board (SHORT_EXPLAIN_GAP).
-    EXPLAIN_GAP, SHORT_EXPLAIN_GAP = 12, 8
+    # Over the warning line, under the toolbar's hairline (the line's own room adds 4 px of
+    # air over its words), and under it, over the column names: the line is the board's
+    # caption, not one of its labels. A short window closes it up with the board
+    # (SHORT_EXPLAIN_GAP).
+    MAP_TOP = 5
+    EXPLAIN_GAP, SHORT_EXPLAIN_GAP = 3, 1
+    # At the scroll's top the board's lowest card keeps this much clear of the band's
+    # hairline, tall or short, so its foot never reads as cut by the band.
+    BOARD_CLEAR = 12
     # The 소리 길 page's height at which the board and the whole band are in view together:
-    # the warning line, the board, the hairline and the band with its margins.
-    MAP_TALL = 8 + 20 + EXPLAIN_GAP + Board.full_height() + 1 + 8 + Summary.HEIGHT + 10
+    # the warning line, the board and its clear room, the hairline and the band with its
+    # margins (887: a window about 940 px tall).
+    MAP_TALL = (MAP_TOP + 20 + EXPLAIN_GAP + Board.full_height() + BOARD_CLEAR
+                + 1 + 8 + Summary.HEIGHT + 10)
 
     def _fit_map(self, height):
-        """A window too short for the board over the full band (under about 940 px) closes
-        up the board and compacts its list cards, and sets the band in one line per part, so
-        the whole board shows over the band. Only the window's height decides: a state change
-        moves nothing."""
+        """A window too short for the board over the full band (a page under MAP_TALL, a
+        window under about 940 px) closes up the board and compacts its list cards, and sets
+        the band in one line per part, so the whole board shows over the band with
+        BOARD_CLEAR to spare down to a 708 px page (a 760 px window). Only the window's height
+        decides: a state change moves nothing."""
         short = height < self.MAP_TALL
         if not hasattr(self, "band") or self.summary.is_short == short:
             return
@@ -696,7 +707,7 @@ class Console:
         card.row.addWidget(self.booster)
         holder, self.chrome_gain = gain(35, 100, "chrome", "Chrome 공유 음량", self.share_gain)
         card.add_side(holder)
-        board.put("chrome", card)
+        board.put("chrome", card, (self.chrome_line,))
 
         # 튠: its switch and preset, the level it sends on, the engine and its delay.
         self.tune = Switch("", lambda: self.toggle_edge("tune"))
@@ -732,14 +743,14 @@ class Console:
         self.hub_note.setText(HUB_SENTENCE)
         card.body.insertSpacing(3, 10)
         card.body.insertWidget(4, self.hub_note)
-        board.put("windows", card)
+        board.put("windows", card, (self.hub_note,))
 
         # 다른 앱: every app the volume engine reports besides Chrome, with its own icon and
         # name (looked up once per app, off the UI thread).
         self.apps_card = AppsCard()
         services = getattr(self, "services", None)
         self.app_names = AppNames(getattr(services, "app_identity", None))
-        board.put("apps", self.apps_card)
+        board.put("apps", self.apps_card, [row.name for row in self.apps_card.rows])
 
         # 듣는 장치: a device list. One row per output that matters now, each with its ring,
         # its name, what is heard there, its 음량 and a 목소리 switch (my voice on that
@@ -780,7 +791,7 @@ class Console:
         self.target_note = card.add_side(note(2))
         self.target_note.setMinimumWidth(96)
         self.cable_help = card.add_side(fix("VB-CABLE 설치 안내", self.cable_guide))
-        board.put("virtual", card)
+        board.put("virtual", card, (self.listeners,))
 
     def _devices(self):
         """Windows 장치: every Windows input and output, its level, volume and mute."""
@@ -867,6 +878,12 @@ class Console:
         for name, item in self.tabs.items():
             item.set_on(name == key)
         self.toolbar.set_title(next(text for name, text, _ in VIEWS if name == key))
+        self._show_finding()
+
+    def _show_finding(self):
+        """키 찾기 at work while another page is on screen: its sidebar row's ring."""
+        self.sidebar.set_finding(*(self.keyfind.mark() if self.keyfind is not None
+                                   else (None, 0.0)))
 
     def on_page(self, widget):
         return widget is not None and self.stack.currentWidget() is widget
@@ -960,6 +977,7 @@ class Console:
         self._tab("keyfind")
         self.keyfind.arrive()
         self.keyfind.update()
+        self._show_finding()  # seen: its row's ring goes
 
     def land(self, view, spot, keyed=False):
         """An F1 guide row chosen (이럴 때): its view opens with what the row's words name
@@ -991,7 +1009,7 @@ class Console:
         listening first (its capture would be cut, or would cut theirs). True when it was
         listening."""
         if self.keyfind is not None:
-            return self.keyfind.cancel("녹음이나 Chrome 공유가 시작돼 분석을 멈췄습니다. 끝난 뒤 다시 누르세요.")
+            return self.keyfind.cancel("녹음이나 Chrome 공유가 시작돼 분석을 멈췄습니다.\n끝난 뒤 다시 누르세요.")
         return False
 
     def chime_device(self):
@@ -1421,6 +1439,10 @@ class Console:
             menu.addSeparator()
         loaded = book.undoable(self)
         receivers = self.paths.receivers
+        # What choosing each scene would change now, worked out once for the whole menu.
+        changes = {scene.name: would_change(self, scene.setup, self.device_name, receivers)
+                   for scene in book.scenes}
+        fold = None  # changed by hand: (going back's changes, the changes every scene makes)
         if loaded:
             back = menu.addAction(f"‘{loaded}’ 불러오기 전으로 되돌리기")
             back.setEnabled(not why)
@@ -1431,8 +1453,12 @@ class Console:
         elif active and not matches:
             # Changed by hand since the scene: going back and overwriting, side by side, the
             # first saying what going back would change (what changed by hand).
-            changes = would_change(self, book.scene(active).setup, self.device_name, receivers)
-            self._scene_row(menu, f"‘{active}’{toward(active)} 돌아가기", "", changes,
+            back = changes[active]
+            # A change every scene would make (what was changed by hand) is said once, on
+            # going back; each scene's line leads with a change of its own.
+            every = [{words for words, risky in rows if not risky} for rows in changes.values()]
+            fold = (back, set.intersection(*every) if len(every) > 1 else set())
+            self._scene_row(menu, f"‘{active}’{toward(active)} 돌아가기", "", back,
                             not why, lambda _=False, n=active: self.recall_scene(n))
             over = menu.addAction(f"현재 상태로 ‘{active}’ 덮어쓰기")
             over.setEnabled(not why)
@@ -1450,10 +1476,10 @@ class Console:
                     empty.setToolTip("새로 저장하는 장면이 이 번호를 씁니다")
                 continue
             later -= 1
-            self._scene_action(menu, scene, active, matches, why, receivers)
+            self._scene_action(menu, scene, active, matches, why, changes[scene.name], fold)
         for scene in book.scenes:
             if not scene.slot:
-                self._scene_action(menu, scene, active, matches, why, receivers)
+                self._scene_action(menu, scene, active, matches, why, changes[scene.name], fold)
         if not book.scenes:
             menu.addAction("저장된 장면 없음").setEnabled(False)
         menu.addSeparator()
@@ -1471,26 +1497,36 @@ class Console:
             menu.addAction(SCENE_ORDER).triggered.connect(lambda _=False: self.order_scenes())
         return menu
 
-    def _scene_action(self, menu, scene, active, matches, why, receivers):
+    def _scene_action(self, menu, scene, active, matches, why, changes, fold=None):
         # Each scene says what choosing it would change now, not the whole setup.
-        changes = would_change(self, scene.setup, self.device_name, receivers)
         checked = scene.name == active and matches
         action = self._scene_row(menu, scene.name, shortcut(scene.slot), changes, not why,
-                                 lambda _=False, n=scene.name: self.recall_scene(n), checked=checked)
+                                 lambda _=False, n=scene.name: self.recall_scene(n), checked=checked,
+                                 fold=fold)
         action.setCheckable(True)
         action.setChecked(checked)
         return action
 
-    def _scene_row(self, menu, name, keys, changes, enabled, run, checked=False):
+    def _scene_row(self, menu, name, keys, changes, enabled, run, checked=False, fold=None):
         """A two-line row of the 장면 menu (shell.SceneRow): its action keeps the one-line
-        words (name and key) for a screen reader, and lists the changes as its tooltip."""
+        words (name and key) for a screen reader. Its line leads with the change that matters
+        most (my voice to the virtual mic's listeners, a part left out: the yellow ones lead)
+        and counts the rest (외 2개); the whole list is its tooltip and description. fold:
+        changed by hand since a scene, (going back's changes, the changes every scene makes):
+        a scene that would do just what going back does says so, and a change every scene
+        makes never leads a scene's line (going back names it)."""
         action = QWidgetAction(menu)
         action.setText(name + (f"\t{keys}" if keys else ""))
-        action.setDefaultWidget(SceneRow(menu, action, name, keys, changes, checked))
+        line, more = scene_line(changes, fold)
+        row = SceneRow(menu, action, name, keys, line, checked, more=more)
+        action.setDefaultWidget(row)
         action.setEnabled(enabled)
         lines = [words for words, _ in changes]
-        action.setToolTip("\n".join(["고르면 바뀌는 것", *lines]) if lines
-                          else "지금과 같아 바뀌는 것이 없습니다")
+        tip = ("\n".join(["고르면 바뀌는 것", *lines]) if lines
+               else "지금과 같아 바뀌는 것이 없습니다")
+        action.setToolTip(tip)
+        row.setAccessibleName(name)
+        row.setAccessibleDescription(tip)
         action.triggered.connect(run)
         menu.addAction(action)
         return action
@@ -2109,6 +2145,7 @@ class Console:
         status = "\n".join([status, ", ".join(more)] if more else [status])
         tone = "virtual" if sent else "quiet"
         peak = (v.level if live else 0) or (self.stereo.peak if sharing else 0)
+        self._show_finding()
         self._status(status, tone, *status_ring(app.state == "recording", bool(sent), live,
                                                 bool(opened.preview), peak),
                      more_tone="red" if app.state == "recording" else "")
@@ -2151,7 +2188,7 @@ class Console:
         if tone == "red" and role is None:
             role = "record"  # a fault: the ring turns red with nothing measured
         self.sidebar.show_status(text, tone, role, fraction, more_tone)
-        self.toolbar.show_status(text, tone, role, fraction)
+        self.toolbar.show_status(text, tone, role, fraction, getattr(self.sidebar, "aside", ""))
         # The same ring on the taskbar button, for a glance from a game (qtui.taskbar).
         sentence = text.partition("\n")[0]
         if more_tone == "red":  # recording: its timer stays off the badge's words
@@ -2223,7 +2260,10 @@ class Console:
         elif causes:
             _cause, hint, hint_tone = causes[0]
         elif sent or app.dual or app.is_cable(v.monitor_output.get()):
-            hint = "받는 앱의 입력을 CABLE Output으로 고르세요." + (
+            # An app already holds the virtual mic: no instruction left, only what is so.
+            who = listeners_name(self.paths.receivers)
+            hint = (f"{who}{subject(who)} 가상 마이크를 듣고 있습니다." if who
+                    else "받는 앱의 입력을 CABLE Output으로 고르세요.") + (
                 " 지금 기본 통신 마이크입니다." if cable and cable.comms else "")
         else:
             hint = GUIDE
@@ -2561,12 +2601,14 @@ class Console:
         app, board = self.app, self.diagram
         muted = snapshot.cable_muted
         preset = PRESETS.get(app.autotune_version)
-        tune = (version_label(app.autotune_version)
+        # The preset by its name only (스냅): its VER code is the preset popup's and the
+        # tooltips', not the glance sentence's.
+        tune = (preset.name
                 if app.autotune_on and preset and preset.strength and snapshot.voice else "")
         part = send_part(self.paths.receivers, snapshot.available, muted, snapshot.voice,
                          snapshot.music, self.paths.direct, tune)
         self.summary.show_part(0, part.title, part.main, part.detail, part.voice, part.chrome,
-                               listener=part.listener)
+                               listener=part.listener, brief=part.brief)
 
         # Every device my voice (or the final listen) is heard on, the one that sounds first;
         # with neither on any, the first row's device.
@@ -2610,7 +2652,7 @@ class Console:
         part = listen_part(heard_on, muted=bool(devices) and all(d and d.muted for d in devices),
                            receivers=self.paths.receivers)
         self.summary.show_part(1, part.title, part.main, part.detail, part.voice, part.chrome,
-                               listener=part.listener)
+                               listener=part.listener, brief=part.brief)
 
         mode, mic, chat = (keys.index(key) for keys, key in zip(RECORD_KEYS, self.record_picks(),
                                                                 strict=True))
@@ -2624,7 +2666,28 @@ class Console:
         source = ("꺼짐", "가상 마이크", "실제 마이크")[max(0, mic)]
         part = record_part(rows, audio, source, "" if mode == 2 else capture_off(self.capture, pick))
         self.summary.show_part(2, part.title, part.main, part.detail, part.voice, part.chrome,
-                               part.tone, listener=part.listener)
+                               part.tone, listener=part.listener, brief=part.brief)
+
+
+def scene_line(changes, fold=None):
+    """A 장면 menu row's line, as (the changes it shows, how many more it counts): the one
+    that matters most, then 외 N개. changes: (words, risky), the riskiest first. fold: in a
+    menu changed by hand, (going back's changes, the words every scene would change): a
+    scene that does just what going back does reads 돌아가기와 같음, and its line leads with
+    a change of its own before one every scene makes."""
+    if not changes:
+        return [], 0
+    if fold is not None:
+        back, every = fold
+        if sorted(changes) == sorted(back):
+            return [(SAME_AS_BACK, False)], 0
+        own = [c for c in changes if c[1] or c[0] not in every]
+        if own:
+            return [own[0]], len(changes) - 1
+    return [changes[0]], len(changes) - 1
+
+
+SAME_AS_BACK = "돌아가기와 같음"
 
 
 def status_sentence(sent, heard, live):

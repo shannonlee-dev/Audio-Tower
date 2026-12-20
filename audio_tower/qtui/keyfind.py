@@ -9,8 +9,8 @@ far the key has settled (it falls back when the key changes), the music heard an
 filling in. From EARLY_SECONDS on, 지금 결과 보기 stops it with the answer so far, marked by how
 sure it really is. When it ends by itself a short 띠링 plays on the device the owner hears
 Chrome on (never the virtual mic). The stage turns to the answer: the key as the ring's figure (E♭
-where the dB reading stood, 장조 where its unit sat), and beside it 분석 완료, the key with the
-same notes, what the answer rests on (the settling bar where it stood while listening, full
+where the dB reading stood, 장조 where its unit sat), and beside it a title by how sure it is
+(키를 찾았습니다, or 키가 아직 애매합니다), the key with the same notes, what the answer rests on (the settling bar where it stood while listening, full
 when the key held, and the music heard), how sure it is (the ring's arc, closed for a key that
 held, open where it got to for 애매함; and the words), and 녹음실 비트 키에 넣기, which picks the key in the studio's
 popups exactly as the owner would (되돌리기 then puts the studio's key back the same way).
@@ -22,7 +22,7 @@ Layout, one centred column, every box a fixed size (Nothing Moves):
 
     Chrome 반주
     ┌────────────────────────────────────────────────────────────┐
-    │  ( ring )     title (20 px; 분석 완료 with an answer)       │
+    │  ( ring )     title (20 px; 키를 찾았습니다 with an answer)  │
     │  ( -18 dB )   what to do (13 px, two lines)                │
     │  ( E♭ 장조 )  ━━━━━━━━━━━━──────  12.4초 들음              │
     │                         [지금 결과 보기] [분석 시작]       │
@@ -79,13 +79,17 @@ SILENT_DB = -80.0
 STAGE_HEIGHT = 300
 CHART_HEIGHT = 190
 RING_ZONE = 252  # the ring's column: the 220 px ring and its caption
+# What to do: two fixed lines, the step on the first and what follows on the second. At
+# rest each body is written as those two lines, so the block reads as one composition with
+# the listening page's (where the settling bar takes the room under them).
 BODY_LINES = 2
 BUTTON_GAP = 18  # from the words' block to the buttons under it
 
 # Words, in the order the owner meets them.
 IDLE_TITLE = "Chrome 반주의 키를 찾습니다"
-IDLE_BODY = ("분석 시작을 누른 뒤 Chrome에서 반주를 재생하세요. 키가 확실해질 때까지 듣고 "
-             "띠링 소리로 알려 드립니다.")
+# What happens once it runs: the second line wherever the first says how to start.
+THEN_LINE = "키가 확실해질 때까지 듣고 띠링 소리로 알려 드립니다."
+IDLE_BODY = f"분석 시작을 누른 뒤 Chrome에서 반주를 재생하세요.\n{THEN_LINE}"
 WAIT_TITLE = "Chrome에서 반주를 재생하세요"
 WAIT_BODY = "소리가 나는 동안만 셉니다. 멈춘 동안은 기다립니다."
 # While it hears music: finding a key, checking that it holds, or not sure yet.
@@ -99,19 +103,19 @@ MOST_WORDS = f"{MOST / 60:.0f}분" if MOST >= 60 and MOST % 60 == 0 else f"{MOST
 MORE_BODY = (f"확실해지면 띠링 소리로 알려 드립니다. 음악을 {MOST_WORDS} 들어도 확실하지 않으면 "
              "그때까지 들은 결과를 보여 드립니다.")
 MISSING_TITLE = "Chrome을 찾을 수 없습니다"
-MISSING_BODY = "Chrome을 열고 반주를 재생한 뒤 분석 시작을 누르세요."
+MISSING_BODY = f"Chrome을 열고 반주를 재생한 뒤 분석 시작을 누르세요.\n{THEN_LINE}"
 CLOSED_TITLE = "Chrome이 닫혔습니다"
-CLOSED_BODY = "Chrome에서 반주를 재생한 뒤 분석 시작을 누르세요."
+CLOSED_BODY = "Chrome에서 반주를 재생한 뒤 분석 시작을 누르세요.\n처음부터 다시 듣습니다."
 RECORDING_TITLE = "녹음 중에는 분석할 수 없습니다"
-RECORDING_BODY = "녹음이 MR을 받는 동안에는 Chrome 소리를 따로 들을 수 없습니다. 녹음을 마친 뒤 누르세요."
+RECORDING_BODY = "녹음이 MR을 받는 동안에는 Chrome 소리를 따로 들을 수 없습니다.\n녹음을 마친 뒤 누르세요."
 RECORDING_WHY = "녹음을 마치면 분석할 수 있습니다."
 ENGINE_TITLE = "Chrome 소리를 들을 수 없습니다"
 # The title says what cannot happen; the body names the cause once, then the fix. The start
 # button's tooltip stands alone, so it says both.
-ENGINE_BODY = "튠 엔진을 불러오지 못했습니다. 앱을 다시 설치하세요."
+ENGINE_BODY = "튠 엔진을 불러오지 못했습니다.\n앱을 다시 설치하세요."
 ENGINE_WHY = "튠 엔진을 불러오지 못해 Chrome 소리를 들을 수 없습니다. 앱을 다시 설치하세요."
-NO_NOTES = "음을 찾지 못했습니다. 반주의 다른 부분을 재생하고 다시 누르세요."
-CANCELLED = "분석을 멈췄습니다. 다시 누르면 처음부터 듣습니다."
+NO_NOTES = "음을 찾지 못했습니다.\n반주의 다른 부분을 재생하고 다시 누르세요."
+CANCELLED = "분석을 멈췄습니다.\n다시 누르면 처음부터 듣습니다."
 START, CANCEL = "분석 시작", "취소"
 KEY = "Ctrl+F"  # 분석 시작 and 취소 on this page (controller.run_shortcut)
 START_TIP = f"Chrome에서 들리는 반주의 키를 찾습니다 ({KEY})"
@@ -126,6 +130,8 @@ UNDO_TIP = "녹음실 비트 키를 넣기 전으로 되돌립니다"
 APPLY_WHY_ENGINE = "튠 엔진을 불러오지 못해 비트 키를 바꿀 수 없습니다."
 APPLY_WHY_TUNING = "녹음실이 테이크에 튠을 적용하는 중입니다. 끝나면 넣을 수 있습니다."
 SURE, UNSURE = "확실함", "애매함"
+# The answer's title, by how sure it is, in the listening title's slot.
+DONE_SURE, DONE_UNSURE = "키를 찾았습니다", "키가 아직 애매합니다"
 # With an answer the ring no longer reads Chrome's level: its caption names what it holds.
 RING_SETTLED = "키가 확실해진 정도"
 # 같은 음 (the relative key), in plain words, on hover.
@@ -154,7 +160,7 @@ READOUT_WIDEST = (seconds_text(59.9), seconds_text(MOST))
 def confidence(result: keyfind.KeyResult):
     """(words, tag kind, the line beside it) for a result, in plain words. 확실함 only for
     a settled answer (the same notes held, keyfind.Settling). A sure answer shows no tag
-    (kind None): the key in the ring and 분석 완료 already say it, a confidence names no sound
+    (kind None): the key in the ring and its title (DONE_SURE) already say it, a confidence names no sound
     so it takes no role hue, and a grey capsule reads as 제외 or 대기 on the other views. Only
     애매함 is a tag, in the yellow of what the owner should check."""
     if not result.settled:
@@ -164,6 +170,12 @@ def confidence(result: keyfind.KeyResult):
     # The relative key already sits under the key as 같은 음, so the line names the next key
     # with other notes (alternative), never the relative again.
     return SURE, None, f"다음 후보 {result.alternative_name}보다 뚜렷합니다."
+
+
+def done_title(result: keyfind.KeyResult) -> str:
+    """The answer's title: 키를 찾았습니다 for a key that held, 키가 아직 애매합니다 (as its
+    애매함 tag) for one that did not."""
+    return DONE_SURE if confidence(result)[1] is None else DONE_UNSURE
 
 
 # --- key names with drawn accidentals -------------------------------------------------------
@@ -604,6 +616,7 @@ class KeyFinder:
         self.listener: keyfind.Listener | None = None
         self.feed: ChromeFeed | None = None
         self.away = False  # another page is on screen: listening goes on, without the 띠링
+        self.unseen = False  # an answer that came while away, until the page is shown
         self.heard_at = 0.0  # when the music heard last grew
         self.heard = 0.0
         # How far the key had settled when the answer came (its bar on the answer page).
@@ -755,7 +768,8 @@ class KeyFinder:
 
     def _result_page(self) -> QWidget:
         # The answer itself is the ring's figure; this column sits on the listening page's
-        # lines: 분석 완료 in the title's slot, the buttons on the same line under the words.
+        # lines: its title (DONE_SURE or DONE_UNSURE) in the title's slot, the buttons on the
+        # same line under the words.
         page = QWidget()
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 6, 0, 0)
@@ -763,7 +777,7 @@ class KeyFinder:
         box = self._top(outer)
         self.done_label = Elided(size=20, weight="semibold")
         self.done_label.setFixedHeight(QFontMetrics(self.done_label.font()).lineSpacing() + 4)
-        self.done_label.configure(text="분석 완료")
+        self.done_label.configure(text=DONE_SURE)
         box.addWidget(self.done_label)
         box.addSpacing(8)
         self.same_label = KeyLabel(15, "medium", theme.QUIET, name="같은 음을 쓰는 키")
@@ -790,7 +804,7 @@ class KeyFinder:
         sure = QHBoxLayout()
         sure.setSpacing(10)
         # 애매함 only. A sure key shows no tag and its line starts on the column's edge, under
-        # 분석 완료; the row keeps the tag's height either way, so nothing under it moves.
+        # its title; the row keeps the tag's height either way, so nothing under it moves.
         self.tag = Tag()
         sure.addWidget(self.tag)
         self.sure_line = Elided(tone="quiet", size=13)
@@ -859,6 +873,7 @@ class KeyFinder:
         if self.state == "listening" or self.blocked():
             return
         self.result, self.note, self.before, self.undone = None, "", None, ""
+        self.unseen = False
         gone = getattr(getattr(self.desk.app, "view", None), "key_answer_gone", None)
         if gone is not None:
             gone()  # a key put in 녹음실 before now has no answer here to go back to
@@ -906,7 +921,19 @@ class KeyFinder:
         self.away = True
 
     def arrive(self):
-        self.away = False
+        self.away = self.unseen = False
+
+    def mark(self):
+        """What the sidebar's 키 찾기 row shows while another page is on screen: ("listening",
+        how far the key has settled), ("answer", 1.0) for an answer not seen yet, or
+        (None, 0.0)."""
+        if not self.away:
+            return None, 0.0
+        if self.state == "listening":
+            return "listening", self.progress_now.fraction
+        if self.unseen and self.state == "done":
+            return "answer", 1.0
+        return None, 0.0
 
     def close(self):
         self._release()
@@ -961,6 +988,7 @@ class KeyFinder:
             return
         self.settled_at_end = 1.0 if result.settled else listener.progress().fraction
         self.result, self.state = result, "done"
+        self.unseen = self.away
         self.bars.show_chroma(listener.chroma(), result.key)
         self.update()
         if not chime or self.away:
@@ -1050,14 +1078,13 @@ class KeyFinder:
 
     def _speak(self, result_page):
         """What a screen reader hears as it changes: the listening page's title, then the
-        answer (분석 완료, E♭ 장조, 애매함) or what 넣기 and 되돌리기 did. Not while another
+        answer (키를 찾았습니다, E♭ 장조) or what 넣기 and 되돌리기 did. Not while another
         page is on screen (as the 띠링); arriving here, the page's words are read then."""
         if self.away:
             self.reader.quiet()
             return
         if result_page:
-            said = self.applied_line.full() or (
-                f"분석 완료, {self.result.name}, {confidence(self.result)[0]}")
+            said = self.applied_line.full() or f"{done_title(self.result)}, {self.result.name}"
         else:
             said = self.title.full()
         self.reader.say(said)
@@ -1106,6 +1133,7 @@ class KeyFinder:
 
     def _show_result(self):
         result = self.result
+        self.done_label.configure(text=done_title(result))
         self.same_label.set_text(f"{result.relative_name}와 같은 음")
         tip = SAME_TIP.format(relative=result.relative_name, key=result.name)
         if self.same_label.toolTip() != tip:

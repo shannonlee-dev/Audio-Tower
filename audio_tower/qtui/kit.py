@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPalette,
     QPen,
+    QRegion,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -42,7 +43,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
-    QGraphicsOpacityEffect,
+    QGraphicsEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -424,21 +425,63 @@ class Fade:
         self.callback(self.value)
 
 
+class HushEffect(QGraphicsEffect):
+    """A part at an opacity, as one layer (an opacity effect's look), with the sentences
+    it keeps left out of the layer and drawn over it at full: what a part says stays
+    readable while it dims."""
+
+    def __init__(self, widget: QWidget, keep=()):
+        super().__init__(widget)
+        self.widget, self.keep, self.level = widget, tuple(keep), 1.0
+        self.layering = False  # while the part is drawn into its layer, without the sentences
+        for words in self.keep:
+            words.installEventFilter(self)
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt's name
+        return self.layering and event.type() == QEvent.Type.Paint
+
+    def opacity(self) -> float:
+        return self.level
+
+    def setOpacity(self, value: float) -> None:  # noqa: N802 - Qt's name
+        if value != self.level:
+            self.level = value
+            self.update()
+
+    def draw(self, painter: QPainter) -> None:
+        offset = QPoint()  # filled in by Qt
+        self.layering = True
+        try:
+            pixmap = self.sourcePixmap(Qt.CoordinateSystem.LogicalCoordinates, offset)
+        finally:
+            self.layering = False
+        painter.save()
+        painter.setOpacity(self.level)
+        painter.drawPixmap(offset, pixmap)
+        painter.restore()
+        for words in self.keep:
+            if words.isVisibleTo(self.widget):
+                words.render(painter, words.mapTo(self.widget, QPoint()), QRegion(),
+                             QWidget.RenderFlag.DrawChildren)
+
+
 class Hush(QObject):
     """A part of a page that has nothing to do until something else is fixed (a device to
     connect) dims into the ground, as a switch that cannot be pressed does, so the fix is
-    what the eye finds: the whole part at LEVEL. Pointed at or holding the keyboard focus it
-    reads at full again, and its controls work as before. It dims on a connector's drain
-    (220 ms) and comes back on its draw-in (360 ms), a pointer's lift on a switch's 150 ms;
-    without motion it is simply there. Nothing moves or resizes."""
+    what the eye finds: the whole part at LEVEL, but for the sentences it keeps (keep: what
+    the part says, at its own secondary colour), so a second real problem stays readable.
+    Pointed at or holding the keyboard focus it reads at full again, and its controls work
+    as before. It dims on a connector's drain (220 ms) and comes back on its draw-in
+    (360 ms), a pointer's lift on a switch's 150 ms; without motion it is simply there.
+    Nothing moves or resizes."""
 
     LEVEL = 0.4
     DIM_S, LIFT_S, POINT_S = 0.22, 0.36, 0.15
 
-    def __init__(self, widget: QWidget):
+    def __init__(self, widget: QWidget, keep=()):
         super().__init__(widget)
         self.widget = widget
-        self.effect = QGraphicsOpacityEffect(widget)
+        self.effect = HushEffect(widget, keep)
         self.effect.setEnabled(False)  # at full it costs nothing: no offscreen rendering
         widget.setGraphicsEffect(self.effect)
         self.fade = Fade(widget, self._show)

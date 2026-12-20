@@ -199,6 +199,26 @@ class Part:
     # the virtual mic open (Discord), the device that plays (JBL Tour Pro 3), 녹화. title is
     # the same as a sentence (Discord가 듣는 소리), for a screen reader and the tooltip.
     listener: str = ""
+    # main summed up (내 목소리와 앱 3개), said instead when main does not fit its line; ""
+    # when main is already as short as it gets.
+    brief: str = ""
+
+
+def brief_list(words, apps=()) -> str:
+    """A list summed up for a narrow line: the apps among words counted (내 목소리와 앱 3개),
+    or the first word and how many more (게임 소리 외 4개). "" when it would not be shorter."""
+    words = list(words)
+    if len(words) < 3:
+        return ""
+    named = [w for w in words if w in apps]
+    if len(named) > 1:
+        rest = [w for w in words if w not in apps]
+        first = next(i for i, w in enumerate(words) if w in apps)
+        items = rest[:first] + [f"앱 {len(named)}개"] + rest[first:]
+        if len(items) == 2:
+            return f"{items[0]}{also(items[0])} {items[1]}"
+        return ", ".join(items)
+    return f"{words[0]} 외 {len(words) - 1}개"
 
 
 # A part's listener while there is none to name: the virtual mic with no app on it, no
@@ -288,12 +308,13 @@ def listen_part(device, voice=False, apps=(), preview=False, muted=False, receiv
         return Part(title, "들리는 소리 없음", "Windows에서 이 장치가 음소거되어 있습니다.",
                     listener=listener)
     main = ", ".join(words) or "들리는 소리 없음"
+    brief = brief_list(words, lead[0].apps)
     chrome = any("Chrome" in d.apps for d in lead)
     voiced = any(d.voice for d in lead)
     if others:
         detail = " ".join(_also_heard([d.device for d in group], list(rest))
                           for rest, group in others)
-        return Part(title, main, detail, voiced, chrome, listener=listener)
+        return Part(title, main, detail, voiced, chrome, listener=listener, brief=brief)
     if lead[0].preview:
         who = listeners_name(receivers) or "가상 마이크"
         detail = f"최종 입력 듣기가 켜져 있어 {who}에 가는 소리도 함께 듣습니다."
@@ -301,7 +322,7 @@ def listen_part(device, voice=False, apps=(), preview=False, muted=False, receiv
         detail = "내 목소리를 튠을 거쳐 바로 듣습니다."
     else:
         detail = "내 목소리는 듣지 않습니다."
-    return Part(title, main, detail, voiced, chrome, listener=listener)
+    return Part(title, main, detail, voiced, chrome, listener=listener, brief=brief)
 
 
 def _also_heard(devices, words) -> str:
@@ -367,4 +388,4 @@ def record_part(rows, audio, mic, off="") -> Part:
     elif maybe:
         basis = f"{', '.join(maybe)}도 담길 수 있습니다. " + basis
     return Part("녹화에 담길 소리", main, basis, tags["내 목소리"] == "포함", tags["Chrome"] == "포함",
-                "amber" if off else "quiet", listener=NO_LISTENER[2])
+                "amber" if off else "quiet", listener=NO_LISTENER[2], brief=brief_list(sure))

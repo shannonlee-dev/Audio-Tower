@@ -719,6 +719,9 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertIn("녹음할 오디오: 게임", back.toolTip())
         row = next(a for a in desk.scene_menu.actions() if a.text() == last)
         self.assertEqual(row.toolTip(), back.toolTip())
+        # It would do just what going back does: its line says so instead of the list again.
+        self.assertEqual(row.defaultWidget().line(), "돌아가기와 같음")
+        self.assertEqual(row.defaultWidget().accessibleDescription(), back.toolTip())
         back.trigger()
         self.assertEqual(desk.scene_button.words(), last)
         self.assertIn("지금과 같아", next(a for a in desk.fill_scene_menu().actions()
@@ -1227,6 +1230,32 @@ class SceneRowTests(unittest.TestCase):
         row = self.row([(f"녹화 마이크: 가상 마이크 {n}", False) for n in range(20)])
         self.assertEqual(len(row.lines), 2)
         self.assertTrue(self.text(row.lines[1]).endswith("…"))
+
+    def test_a_row_leads_with_one_change_and_counts_the_rest(self):
+        from PySide6.QtWidgets import QMenu, QWidgetAction
+
+        from audio_tower.qtui.console import SAME_AS_BACK, scene_line
+        from audio_tower.qtui.shell import SceneRow
+
+        drift = [("녹음할 오디오: 게임", False), ("녹화 마이크: 꺼짐", False), ("팀원 목소리 출처: 잘 모름", False)]
+        game = [("JBL Tour Pro 3이 없어 일부 빠짐", True), ("녹음할 오디오: 게임", False),
+                ("팀원 목소리 출처: 게임 소리에 섞임", False)]
+        line, more = scene_line(game)
+        self.assertEqual((line, more), ([game[0]], 2))  # the yellow cut leads
+        menu = QMenu()
+        self.addCleanup(menu.deleteLater)
+        row = SceneRow(menu, QWidgetAction(menu), "게임", "Ctrl+Shift+1", line, more=more)
+        self.assertEqual(len(row.lines), 1)
+        self.assertEqual(self.text(row.lines[0]), "JBL Tour Pro 3이 없어 일부 빠짐 외 2개")
+        self.assertEqual([r for _, r in row.lines[0]], [True, False])  # 외 2개 is quiet
+        # Changed by hand: a scene that does just what going back does says so; a change
+        # every scene makes never leads a scene's line (going back names it).
+        fold = (drift, {"녹음할 오디오: 게임"})
+        self.assertEqual(scene_line(list(drift), fold), ([(SAME_AS_BACK, False)], 0))
+        self.assertEqual(scene_line(drift[:1] + [("녹화 마이크: 가상 마이크", False)], fold),
+                         ([("녹화 마이크: 가상 마이크", False)], 1))
+        self.assertEqual(scene_line(game, fold), ([game[0]], 2))  # yellow is never folded
+        self.assertEqual(scene_line([], fold), ([], 0))
 
 if __name__ == "__main__":
     unittest.main()

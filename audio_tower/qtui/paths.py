@@ -722,10 +722,11 @@ class Board(QWidget):
                            2 * self.CARD_H + self.first_gap + under)[row]
 
     # --- cards ----------------------------------------------------------------------------
-    def put(self, key, card):
+    def put(self, key, card, keep=()):
+        """keep: the card's sentences, which stay readable while it is hushed (kit.Hush)."""
         card.setParent(self)
         self.cards[key] = card
-        self.hushes[key] = Hush(card)
+        self.hushes[key] = Hush(card, keep)
         self._place()
 
     def hush(self, keys):
@@ -2081,7 +2082,8 @@ class OutputCard(Card):
 
 class Summary(QFrame):
     """The band under the board: three parts, each what one listener gets. Its height is
-    fixed; long words are cut, with the whole sentence as the tooltip.
+    fixed; a list too long for its line is summed up (내 목소리와 앱 3개), and only what
+    still does not fit is cut, with the whole sentence as the tooltip.
 
     Each part is labelled by who listens (Discord, JBL Tour Pro 3, 녹화): the same label in
     the tall band and the one-line band and whatever the state, so the band is read by
@@ -2189,16 +2191,20 @@ class Summary(QFrame):
             head.configure(tone="quiet")
 
     def show_part(self, index, title, main, detail, voice=False, chrome=False, tone="quiet",
-                  listener=""):
+                  listener="", brief=""):
         """title: the part as a sentence (Discord가 듣는 소리); listener: who listens, the
-        label in both heights (NO_LISTENER's word for the part when "")."""
+        label in both heights (NO_LISTENER's word for the part when ""); brief: main summed
+        up (내 목소리와 앱 3개), said when main does not fit its line, so the answer is never
+        cut mid-word; the whole list stays the tooltip and the line's accessible name."""
         head, codes, text, words = self.parts[index]
         self.titles[index] = title
         self.listeners[index] = listener or NO_LISTENER[index]
         head.configure(text=self.listeners[index])
         codes["V"].setVisible(voice)
         codes["C"].setVisible(chrome)
-        text.configure(text=main)
+        text.configure(text=main, brief=brief)
+        if text.accessibleName() != main:
+            text.setAccessibleName(main)
         if words.text() != detail:
             words.setText(detail)
         # Quiet, or yellow when the detail names a setting to check (needs-attention).

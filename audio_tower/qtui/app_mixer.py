@@ -446,12 +446,15 @@ class Elided(QLabel):
     It never asks for the width of its text, so a long message cannot push its neighbours.
 
     Sentences are cut at the end. A device name is cut in the middle (``mode=ElideMiddle``):
-    its end, such as (Realtek(R) Audio) or (VB-Audio Virtual Cable), tells two devices apart."""
+    its end, such as (Realtek(R) Audio) or (VB-Audio Virtual Cable), tells two devices apart.
+    A list can carry a brief (configure(brief=...): 내 목소리와 앱 3개), said instead of the
+    whole when the whole does not fit, so the line sums up instead of stopping mid-word."""
 
     def __init__(self, tone=None, size=13, weight="regular", tabular=False,
                  mode=Qt.TextElideMode.ElideRight):
         super().__init__()
         self._full = ""
+        self._brief = ""
         self._tip = ""  # said on hover when the whole line shows (a short state's full cause)
         self._mode = mode
         if tone:
@@ -462,10 +465,12 @@ class Elided(QLabel):
     def full(self):
         return self._full
 
-    def configure(self, text=None, tip=None, tone=None, **_options):
+    def configure(self, text=None, tip=None, tone=None, brief=None, **_options):
         changed = False
         if text is not None and text != self._full:
             self._full, changed = text, True
+        if brief is not None and brief != self._brief:
+            self._brief, changed = brief, True
         if tip is not None and tip != self._tip:
             self._tip, changed = tip, True
         if tone is not None and tone != (self.property("tone") or ""):
@@ -478,7 +483,11 @@ class Elided(QLabel):
         self._elide()
 
     def _elide(self):
-        shown = self.fontMetrics().elidedText(self._full, self._mode, max(0, self.width()))
+        metrics, room = self.fontMetrics(), max(0, self.width())
+        said = self._full
+        if self._brief and metrics.horizontalAdvance(said) > room:
+            said = self._brief
+        shown = metrics.elidedText(said, self._mode, room)
         if shown != self.text():
             self.setText(shown)
         tip = self._full if shown != self._full else self._tip

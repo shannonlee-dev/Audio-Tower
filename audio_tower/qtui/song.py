@@ -189,6 +189,7 @@ FIGURE_Y, UNIT_Y, PRESET_Y = -14, 20, 46
 # come within FIGURE_CLEAR of the ring's inner edge drops, once, to 22 (the ramp's step).
 FIGURE, FIGURE_SMALL, FIGURE_CLEAR = 44, 22, 6
 NOTE_GAP, NOTE_H = 6, 34  # a note under a group: the gap over it and its fixed height
+FOOT_PAD = 12  # under the note at the 튠 group's foot, over the group's edge
 INSET = 14            # a grouped list's inset, its notes' too
 
 
@@ -703,10 +704,11 @@ class SongView:
         page = QVBoxLayout(body)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)
-        # The three columns start on one line (TOP_LINE under the page's top). The settings
-        # read top down and end where their last note does; the 음정 and 테이크 cards, what is
-        # watched while singing, take the page's height down to its bottom margin, so a taller
-        # window gives the pitch tracks and the takes list the room, not the page's foot.
+        # The three columns start on one line (TOP_LINE under the page's top) and end on one,
+        # the page's bottom margin: the settings read top down, their last group (튠) running
+        # down to it with its note at its foot; the 음정 and 테이크 cards, what is watched
+        # while singing, take the page's height, so a taller window gives the pitch tracks and
+        # the takes list the room, not the page's foot.
         # The top margin leaves the record ring's focus ring room over the start line, so the
         # side columns step down to it.
         settings = QWidget()
@@ -800,7 +802,7 @@ class SongView:
         hint.setFixedHeight(px(NOTE_H))
         column.addWidget(hint)
         # The tune group follows input and output at the column's section interval; the room
-        # left falls under the column, not between the groups.
+        # left goes into the tune group, not between the groups.
         column.addSpacing(px(28))
 
         # 원음 is no tune: its own switch over the presets, at the right of the 튠 header (as
@@ -880,15 +882,18 @@ class SongView:
                                     lambda: actions["out_of_key_changed"](self.out_of_key.get()))
         self._add(tune, self._row("키 밖 음 허용", self.out_of_key_box, wide=False))
         self.tune_group = tune
-        column.addWidget(tune)
-        column.addSpacing(px(NOTE_GAP))
-        # Under the presets, one note at a time in one place: the missing engine (red), else
-        # what keeps the presets off (amber or quiet), else the listening status.
+        # The 튠 group runs down to the page's bottom margin, as the 음정 and 테이크 cards do,
+        # so the three columns end on one line; its rows stay at its top. At its foot, one
+        # note at a time in one place: the missing engine (red), else what keeps the presets
+        # off (amber or quiet), else the listening status. A note's last line sits on the
+        # foot's line, so a two-line note grows upward and nothing under it moves.
+        tune.list.addStretch(1)
         notes = QWidget()
-        notes.setFixedHeight(px(NOTE_H))
+        notes.setFixedHeight(px(NOTE_H + FOOT_PAD))
         stack = QVBoxLayout(notes)
-        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setContentsMargins(0, 0, 0, px(FOOT_PAD))
         stack.setSpacing(0)
+        stack.addStretch(1)
         self.engine_note = _note(tone="red", scale=s)
         self.engine_note.setText(NO_ENGINE)
         self.engine_note.setToolTip(ENGINE_DETAIL)
@@ -897,12 +902,13 @@ class SongView:
         self.tune_note.hide()
         self.status_label = _note(scale=s)
         for note in (self.engine_note, self.tune_note, self.status_label):
+            note.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
             stack.addWidget(note)
-        stack.addStretch(1)
         self.monitor_status.changed.connect(self._show_status)
         self._show_status(self.monitor_status.get())
-        column.addWidget(notes)
-        column.addStretch(1)
+        self.tune_notes = notes
+        tune.list.addWidget(notes)
+        column.addWidget(tune, 1)
 
         scroll = QScrollArea()
         scroll.setObjectName("StudioSettingsScroll")

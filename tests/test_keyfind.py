@@ -588,6 +588,8 @@ class KeyFinderPageTests(unittest.TestCase):
         self.assertEqual(page.ring.accessibleDescription(), "E♭장조, 확실함")
         self.assertEqual(page.caption.full(), RING_SETTLED)
         self.assertEqual(page.done_label.geometry(), page.title.geometry())  # the title's slot
+        from audio_tower.qtui.keyfind import DONE_SURE
+        self.assertEqual(page.done_label.full(), DONE_SURE)  # titled by how sure it is
         # What it rests on: the bar it filled, full, where it stood while listening, and the
         # music heard beside it.
         self.assertEqual(page.basis.fraction, 1.0)
@@ -636,6 +638,10 @@ class KeyFinderPageTests(unittest.TestCase):
         self.assertEqual(page.tag.text(), "애매함")
         self.assertFalse(page.tag.isHidden())
         self.assertEqual(page.tag.kind, "check")
+        from audio_tower.qtui.keyfind import DONE_UNSURE
+        self.assertEqual(page.done_label.full(), DONE_UNSURE)  # never 찾았습니다 for 애매함
+        self.assertEqual(page.done_label.geometry(), page.title.geometry())  # the same slot
+        self.assertEqual(page.done_label.text(), DONE_UNSURE)  # whole in it
         self.assertIn("확인을 다 마치지 못했습니다", page.sure_line.full())
         self.assertLess(page.basis.fraction, 1.0, "the bar shows how short of sure it fell")
         # The ring stays open where the key got to: the same fraction as the bar.
@@ -734,12 +740,22 @@ class KeyFinderPageTests(unittest.TestCase):
         capture = FakeCapture(self.music, loop=True)
         page = self.make(capture)
         page.start()
+        self.assertEqual(page.mark(), (None, 0.0))  # on its page: nothing for the sidebar
         page.leave()
+        self.pump(0.3)
+        kind, fraction = page.mark()  # away: the sidebar row shows it listening
+        self.assertEqual(kind, "listening")
+        self.assertEqual(fraction, page.progress_now.fraction)
         self.finish(page)
         self.assertEqual(page.state, "done")
         self.assertEqual(self.chimes, [], "no 띠링 on another page")
+        self.assertEqual(page.mark(), ("answer", 1.0))  # an answer not seen yet
         page.arrive()
         page.update()
+        self.assertEqual(page.mark(), (None, 0.0))  # seen
+        page.leave()
+        self.assertEqual(page.mark(), (None, 0.0))  # and stays seen
+        page.arrive()
         self.assertEqual(page.pages.currentIndex(), 1)  # the answer, waiting
         self.assertFalse(page.away)
 

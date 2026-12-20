@@ -9,6 +9,7 @@ from audio_tower.ui.routing import (
     CAPTURE_MIC_OFF,
     RECORD_ROWS,
     Heard,
+    brief_list,
     capture_off,
     listen_part,
     listeners_name,
@@ -48,9 +49,9 @@ class JosaTests(unittest.TestCase):
 
 class SendPartTests(unittest.TestCase):
     def test_names_the_listener_and_what_it_gets(self):
-        part = send_part(["Discord"], True, False, True, False, tune="스냅 VER1")
+        part = send_part(["Discord"], True, False, True, False, tune="스냅")
         self.assertEqual(part.title, "Discord가 듣는 소리")
-        self.assertEqual(part.main, "내 목소리, 튠 스냅 VER1")
+        self.assertEqual(part.main, "내 목소리, 튠 스냅")
         self.assertEqual((part.voice, part.chrome), (True, False))
         part = send_part(["Discord"], True, False, True, True)
         self.assertEqual(part.main, "내 목소리와 Chrome")
@@ -123,6 +124,29 @@ class ListenPartTests(unittest.TestCase):
         part = listen_part("", True, [])
         self.assertEqual((part.title, part.main, part.detail), ("듣는 소리", "들리는 소리 없음", ""))
         self.assertFalse(part.voice)
+
+
+class BriefTests(unittest.TestCase):
+    """A list too long for the one-line band is summed up, never cut mid-word."""
+
+    def test_apps_are_counted_and_other_lists_say_how_many_more(self):
+        self.assertEqual(brief_list(["내 목소리", "Chrome", "Spotify", "Discord"],
+                                    ("Chrome", "Spotify", "Discord")), "내 목소리와 앱 3개")
+        self.assertEqual(brief_list(["Chrome", "Spotify", "가상 마이크로 가는 소리"],
+                                    ("Chrome", "Spotify")), "앱 2개와 가상 마이크로 가는 소리")
+        self.assertEqual(brief_list(["게임 소리", "팀원 목소리", "내 목소리", "Chrome"]),
+                         "게임 소리 외 3개")
+        self.assertEqual(brief_list(["내 목소리", "Chrome"], ("Chrome",)), "")  # short already
+
+    def test_the_parts_carry_their_brief(self):
+        part = listen_part([Heard("JBL Tour Pro 3", True, ("Chrome", "Spotify", "Discord")),
+                            Heard("MiniFuse 1 Start", True)])
+        self.assertEqual(part.main, "내 목소리, Chrome, Spotify, Discord")  # whole, for the tooltip
+        self.assertEqual(part.brief, "내 목소리와 앱 3개")
+        rows = record_preview(True, "cable", True, True, "same", True, False)
+        part = record_part(rows, "모두", "가상 마이크")
+        sure = part.main.split(", ")
+        self.assertEqual(part.brief, f"{sure[0]} 외 {len(sure) - 1}개" if len(sure) > 2 else "")
 
 
 class ListenerLabelTests(unittest.TestCase):

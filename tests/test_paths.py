@@ -1236,6 +1236,10 @@ class PathPageLayoutTests(unittest.TestCase):
             y = lambda w: w.mapTo(page, w.rect().topLeft()).y()  # noqa: E731
             self.assertLess(y(desk.explain), y(board))
             self.assertLess(y(board) + board.height(), y(desk.colour_key))
+            # At the scroll's top the board's lowest card keeps clear of the band's hairline.
+            lowest = max(box.bottom() for box in board.boxes.values())
+            self.assertLessEqual(y(board) + lowest + desk.BOARD_CLEAR, y(scroll) + scroll.height(),
+                                 width)
             self.assertLess(y(desk.colour_key), y(desk.stations) + 1)
             # The summary band is docked at the page's foot, outside the scrolling page: the
             # glance read is in view whatever the window's height, under the board.
@@ -1272,6 +1276,9 @@ class PathPageLayoutTests(unittest.TestCase):
                          board.SHORT_UNDER)
         top = y(board, page) - desk.map_scroll.verticalScrollBar().value()
         self.assertLessEqual(top + board.boxes["apps"].bottom(), y(band, page) - 6)
+        # Its foot keeps clear of the band's hairline: it never reads as cut by the band.
+        self.assertLessEqual(top + board.boxes["apps"].bottom() + desk.BOARD_CLEAR,
+                             y(desk.map_scroll, page) + desk.map_scroll.height())
         # 듣는 장치 is as tall as the other cards.
         self.assertEqual(board.boxes["outputs"].height(), board.CARD_H)
         # 듣는 장치: 장치 추가… sits in the header, the device rows where they were.
@@ -1291,7 +1298,7 @@ class PathPageLayoutTests(unittest.TestCase):
         desk.apps_card.set_apps(apps)
         self.assertLessEqual(LIST_TOP + 3 * APP_ROW, board.boxes["apps"].height())
         # Each label is who listens, in one fixed slot; its sentence is the part's tooltip.
-        band.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅 VER1", "", voice=True,
+        band.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True,
                        listener="Discord")
         band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
                        "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
@@ -1318,6 +1325,17 @@ class PathPageLayoutTests(unittest.TestCase):
             qt().processEvents()
         main = band.parts[1][2]
         self.assertEqual(main.text(), main.full())  # the sentence has the line's room
+        # A list too long for the line is summed up, never cut mid-word; the whole list is
+        # its tooltip and accessible name.
+        many = "내 목소리, Chrome, Spotify, Discord, OBS Studio, Steam, Battle.net, Wallpaper Engine"
+        band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리", many, "",
+                       listener="JBL Tour Pro 3 외 1개", brief="내 목소리와 앱 7개")
+        for _ in range(4):
+            qt().processEvents()
+        self.assertEqual(main.text(), "내 목소리와 앱 7개")
+        self.assertEqual((main.toolTip(), main.accessibleName()), (many, many))
+        band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
+                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
         # A state never moves it: an amber detail turns the label yellow, the sizes stay.
         height = board.height()
         band.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.", tone="amber",
@@ -1346,7 +1364,7 @@ class PathPageLayoutTests(unittest.TestCase):
         self.assertEqual(band.layouts[2][0].toolTip(), "")
         # Laid out as a page opened tall.
         fresh, tall = self.page(1600, 892)
-        fresh.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅 VER1", "", voice=True)
+        fresh.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True)
         fresh.summary.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
                                 "내 목소리, Chrome, Spotify, Discord", "")
         fresh.summary.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.",
@@ -1362,11 +1380,11 @@ class PathPageLayoutTests(unittest.TestCase):
 
     def test_summary_band_and_colour_key_say_what_the_page_draws(self):
         desk, page = self.page(1220, 712)
-        desk.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 VER1", "Chrome 소리는 보내지 않습니다.",
+        desk.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "Chrome 소리는 보내지 않습니다.",
                                voice=True)
         words = desk.summary.words()
         self.assertIn("Discord가 듣는 소리", words)
-        self.assertIn("내 목소리, 튠 VER1", words)
+        self.assertIn("내 목소리, 튠 스냅", words)
         head, codes, _main, _detail = desk.summary.parts[0]
         self.assertFalse(codes["V"].isHidden())
         self.assertTrue(codes["C"].isHidden())
