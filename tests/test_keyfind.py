@@ -813,7 +813,7 @@ class KeyFinderPageTests(unittest.TestCase):
         page = self.make(FakeCapture(self.music, loop=True))
         app = self.desk.app
         key_box, scale_box = Combo(), Combo()
-        key_box.set_values(["자동", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"])
+        key_box.set_values(["크로매틱", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"])
         scale_box.set_values(["단조", "장조"])
         chosen = []
 
@@ -992,14 +992,14 @@ class ConsoleKeyFinderTests(unittest.TestCase):
             self.assertEqual((app.view.key_box.get(), app.view.scale_box.get()), ("E", "단조"))
             self.assertEqual(page.state, "applied")
             self.assertFalse(page.undo_button.isHidden())
-            # 되돌리기 puts back the key the studio had (자동 here), through the same handler.
+            # 되돌리기 puts back the key the studio had (크로매틱 here), through the same handler.
             with patch.object(app, "apply_preset"):
                 self.assertTrue(page.undo())
             self.assertIsNone(app.autotune_key)
             self.assertEqual(app.view.key_box.current(), 0)
             self.assertEqual(page.state, "done")
             self.assertTrue(page.undo_button.isHidden())
-            self.assertIn("자동으로 되돌렸습니다", page.applied_line.full())
+            self.assertIn("크로매틱으로 되돌렸습니다", page.applied_line.full())
             with patch.object(app, "apply_preset"):
                 self.assertTrue(page.apply())
             # A take starting takes the loopback back from a listening page.

@@ -70,7 +70,7 @@ def _write(path: Path, data: dict) -> None:
 
 
 def load_mix(path: Path) -> bool:
-    """Song's 믹스 switch (VER3's mixing and reverb on VER1/VER2/SELF); on when missing."""
+    """Song's 믹스 switch (VER3's mixing and reverb after every preset but 에코); on when missing."""
     return _read(path).get("mix", True) is not False
 
 

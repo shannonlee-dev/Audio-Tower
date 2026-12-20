@@ -9,8 +9,8 @@
 namespace ta {
 
 // Stage (VER8) uses Grip's note logic with a tighter hold (vibrato flattened). Its mix is
-// VocalChain level 3. Without a manual key, Grip, Clean and Stage use the key detected from
-// the singing; Glide stays chromatic.
+// VocalChain level 3. Without a manual key (C API v21) every engine here is a hard chromatic
+// tune: the nearest semitone, reached at once (see GripTune::hard()).
 enum VoiceEngine { Grip = 3, Glide, Clean, Stage };
 
 // Estimate the vocal tract on the unshifted vowel. An all-pole model is only
@@ -171,42 +171,23 @@ class GripTune {
     double envelope_ = 0, center_ = 0, trail_ = 0;
     const double slow_, glide_, snap_;
 
-    // Grip, Clean and Stage without a manual key (version 20; Stage from the start). The key
-    // comes from a pitch-class histogram of the sung notes (~7 s memory, decided after
-    // ~1.6 s of singing, changed only when clearly better), as in HardTune MAX; until then
-    // the notes are chromatic. With a manual key nothing here runs. Glide stays chromatic.
+    // Hard chromatic tune (C API v21): without a manual key every engine here goes to the
+    // nearest semitone at once, whatever its own timing: a new note after the 2 ms
+    // confirmation (Grip's phrase memory waits up to 55 ms), held with the 0.8 ms snap
+    // (Grip 7.6 ms, Stage 2.5 ms, Clean 1.65 ms), the full correction (Glide's 22 ms trail
+    // and Clean's moving-contour release are skipped) and 3 cents of note hysteresis
+    // (7 with a key). What else sets the engines apart stays: Grip's onset edge, the
+    // formants, Stage's mix. With a manual key they tune exactly as in version 19.
     bool stage_ = false, manualKey_ = false;
-    bool autoKey() const { return engine_ != Glide && !manualKey_; }
-    int autoKey_ = -1, keyHop_ = 0, keyCount_ = 0;
-    std::array<float, 12> hist_{};
-    const int keyStride_;      // samples per histogram update (~5.3 ms)
+    bool hard() const { return !manualKey_; }
     const double stageLock_;   // Stage's hold on a note (2.5 ms; Grip 7.6 ms)
 
-    void trackKey(double hz) {
-        if (++keyHop_ < keyStride_) return;
-        keyHop_ = 0;
-        for (float& h : hist_) h *= .9993f;
-        hist_[pitchClass(hz)] += 1;
-        if (++keyCount_ < 40) return;
-        keyCount_ = 0;
-        float total = 0;
-        for (float h : hist_) total += h;
-        if (total < 300) return;
-        static constexpr int major[7] = {0, 2, 4, 5, 7, 9, 11};
-        int best = -1;
-        float bestScore = -1, current = -1;
-        for (int k = 0; k < 12; ++k) {
-            float in = 0;
-            for (int d : major) in += hist_[(k+d)%12];
-            const float triad = 2*hist_[k] + hist_[(k+4)%12] + hist_[(k+7)%12] + hist_[(k+9)%12];  // I and vi
-            const float score = in/total + .02f*triad/total;
-            if (score > bestScore) { bestScore = score; best = k; }
-            if (k == autoKey_) current = score;
-        }
-        if (autoKey_ < 0 || bestScore > current + .04f) {
-            autoKey_ = best;
-            detector_.setKey(autoKey_, false);
-        }
+    // The detector's note hysteresis: 7 cents with a key, 3 cents hard (as mode3 MAX).
+    void detectorParams() {
+        ClassicParams params;
+        params.eps = .14f;
+        params.hysteresisCents = hard() ? 3 : 7;
+        detector_.setParams(params);
     }
 
     // Rearm on a short consonant or energy trough even if the note never changed.
@@ -272,14 +253,14 @@ class GripTune {
             period_ += periodSmooth_*(rate_/hz-period_);
             const double movement = std::abs(hz/center_-1);
             const double settled = std::clamp((.038-movement)/.026, 0., 1.);
-            const double depth = .56 + .43*settled;
+            const double depth = hard() ? 1. : .56 + .43*settled;
             const double correction = std::clamp(state_.targetHz/hz-1, -.06, .06);
             goal_ = 1 + depth*correction;
         } else {
             goal_ = 1;
             if (gate_ < .02) center_ = 0;
         }
-        ratio_ += (valid ? retune_ : release_)*(goal_-ratio_);
+        ratio_ += (valid ? (hard() ? snap_ : retune_) : release_)*(goal_-ratio_);
         const float y = reader_.tick(dry, ratio_, center_ ? period_ : 0);
         return formants_.tick(dry, y, ratio_, gate_, Clean);
     }
@@ -300,7 +281,6 @@ class GripTune {
         const bool consonant = high_ > .49*power_ || power_ < .000012;
         const bool valid = fresh && !consonant && state_.targetHz > 0;
         const bool onset = engine_ == Grip && articulation(consonant, valid);
-        if (valid && autoKey()) trackKey(state_.detectedHz);
         gate_ += (valid ? attack_ : release_)*((valid ? 1. : 0.)-gate_);
 
         if (engine_ == Clean) return cleanSample(dry, valid);
@@ -330,7 +310,7 @@ class GripTune {
                 if (heard_ < rate_) ++heard_;
                 if (familiarity_[pitchClass_] < rate_*.04) ++familiarity_[pitchClass_];
             }
-            const int wait = engine_ == Grip ? gripConfirm(state_.detectedHz, next) : confirm_;
+            const int wait = engine_ == Grip && !hard() ? gripConfirm(state_.detectedHz, next) : confirm_;
             if (next != held_ && (onset || ++pending_ >= wait)) {
                 held_ = next;
                 edge_ = transition_;
@@ -340,7 +320,7 @@ class GripTune {
             // Grip can hold a full tone through a bend before the next note.
             goal_ = engine_ == Grip ? std::clamp(correction, .87, 1.15)
                                       : std::clamp(correction, .91, 1.10);
-            if (engine_ == Glide)
+            if (engine_ == Glide && !hard())
                 goal_ = std::clamp(glideGoal(state_.detectedHz), .91, 1.10);
             if (engine_ == Grip && edge_ > 0) {
                 // Brief descending pitch edge, audible even on an in-tune vowel.
@@ -354,7 +334,7 @@ class GripTune {
             goal_ = 1;
             center_ = trail_ = 0;
         }
-        const double speed = engine_ == Glide ? slow_ : edge_ > 0 ? snap_ : stage_ ? stageLock_ : lock_;
+        const double speed = hard() ? snap_ : engine_ == Glide ? slow_ : edge_ > 0 ? snap_ : stage_ ? stageLock_ : lock_;
         if (edge_ > 0) --edge_;
         ratio_ += (valid ? speed : release_)*(1 + gate_*(goal_-1) - ratio_);
         const float y = reader_.tick(dry, ratio_, held_ ? period_ : 0);
@@ -369,11 +349,8 @@ public:
         transition_(int(rate*.015)), lookahead_(int(std::round(rate*.0035))), engine_(pitchEngine(engine)),
         slow_(1-std::exp(-1/(rate*.022))), glide_(1-std::exp(-1/(rate*.068))),
         snap_(1-std::exp(-1/(rate*.0008))), stage_(engine == Stage),
-        keyStride_(std::max(1, int(std::lround(rate*.00533)))), stageLock_(1-std::exp(-1/(rate*.0025))) {
-        ClassicParams params;
-        params.eps = .14f;
-        params.hysteresisCents = 7;
-        detector_.setParams(params);
+        stageLock_(1-std::exp(-1/(rate*.0025))) {
+        detectorParams();
     }
 
     // Stage shares Grip's pitch processing.
@@ -398,21 +375,15 @@ public:
         armed_ = true;
         clearPhrase();
         envelope_ = center_ = trail_ = 0;
-        hist_.fill(0);
-        autoKey_ = -1;
-        keyHop_ = keyCount_ = 0;
-        if (!manualKey_) detector_.setKey(-1, false);  // the detected key starts over
     }
     void setKey(int tonic, bool minor) {
-        manualKey_ = tonic >= 0;
-        const int previous = detector_.keyTonic();
-        if (autoKey()) {
-            // Automatic: keep the key found so far (the live monitor repeats this call).
-            if (previous != autoKey_) detector_.setKey(autoKey_, false);
-            if (stage_) return;
-        } else {
-            detector_.setKey(tonic, minor);
+        // The live monitor repeats this call: only a change of key or mode resets anything.
+        if (manualKey_ != (tonic >= 0)) {
+            manualKey_ = tonic >= 0;
+            detectorParams();
         }
+        const int previous = detector_.keyTonic();
+        detector_.setKey(tonic, minor);
         if (engine_ == Clean && previous != detector_.keyTonic()) center_ = 0;
         if (engine_ == Grip && previous != detector_.keyTonic()) {
             clearPhrase();

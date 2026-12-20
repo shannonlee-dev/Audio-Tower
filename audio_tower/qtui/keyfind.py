@@ -1043,7 +1043,7 @@ class KeyFinder:
         if not self._pick(key_index, scale_index, key):
             return False
         self.state, self.before = "done", None
-        self.undone = ("자동" if key is None else keyfind.key_name(*key))
+        self.undone = ("크로매틱" if key is None else keyfind.key_name(*key))
         self.update()
         return True
 

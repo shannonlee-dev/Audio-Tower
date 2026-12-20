@@ -61,7 +61,7 @@ class Monitor:
         self.rate = 0
         self.autotune = 0  # tune.OFF / ON / MAX
         self.version = 1   # tune.VER1 / VER2 / VER3 (VER3 = mode3 vocal chain)
-        self.key = None    # (tonic, minor) from the beat, or None = automatic
+        self.key = None    # (tonic, minor) from the beat, or None = 크로매틱 (all 12 notes)
         self.out_of_key = False  # with a key: held notes outside it pass (tune.AutoTune)
         self.mix = False  # VER3's mixing/reverb after VER1/VER2 or the dry voice
         self.tuner = None  # replaced atomically; the callback reads it once per block
@@ -120,15 +120,6 @@ class Monitor:
         if detected > 0:
             return frames + info.sample_rate / detected / 2, False
         return frames, True
-
-    def notes_in_use(self):
-        """Key the tuner snaps to (major tonic), -1 = chromatic, None = tuner off."""
-        if not self.autotune:
-            return None
-        if self.using_native:
-            return self.native.key()
-        tuner = self.tuner
-        return tuner.notes_in_use() if tuner is not None else None
 
     def pitch(self):
         """(detected Hz, target Hz, confidence) of the live voice, or None if not analysed."""

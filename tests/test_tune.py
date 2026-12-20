@@ -123,7 +123,7 @@ def write_melody(path):
         w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
-# The keys 그립 and 클린 (now 플로우) used for 자동 up to the version-20 auto key: their
+# The keys 그립 and 클린 (now 플로우) used without a beat key up to version 19: their
 # version-19 renders below were made with these keys, which are now manual keys.
 REFERENCE_KEYS = {5: (9, False), 9: (3, False)}
 
@@ -131,7 +131,7 @@ REFERENCE_KEYS = {5: (9, False), 9: (3, False)}
 def preset_render_hashes(folder, versions=(1, 3, 4, 5, 7, 9), keys=None):
     """SHA-256 of every pre-v20 preset as the app renders it: the file render (tune_file)
     and the live tuner (254-frame blocks), with and without the mix switch where it applies.
-    keys: the 비트 키 per version (default REFERENCE_KEYS; a version not in it is 자동)."""
+    keys: the 비트 키 per version (default REFERENCE_KEYS; a version not in it is 크로매틱)."""
     import hashlib
 
     from audio_tower.tune.presets import PRESETS
@@ -188,10 +188,6 @@ V19_RENDERS = {
         "dfd2e999b99fb11b54080cb91d4f7f522bb1f18164e7e93b219a7ed272cfe31b",
     "live 5 mix=True":
         "91f19b9d6af1ad70e03e54d09573e5dd6cd00c27454c21105c999b83fb024642",
-    "file 7 mix=True":
-        "7c705e18f5651c63bba0ce3bf7243a10219536dccf9528289963e05c7cb5a52f",
-    "live 7 mix=True":
-        "2c7bb6852861015dc900830f5334a52b4e5bace8fa2e0a7080f52d4b9d167802",
     "file 9 mix=False":
         "67564bab406c2c35a58d7bbfab427c0f72105304f8cb8bdcc06ab4c028df0460",
     "live 9 mix=False":
@@ -206,31 +202,55 @@ NO_MIX_DELAY_RENDERS = {
         "181399a8efd5db78f04e39493bbe52a7a0cba9af75da43aee9fbf2e5b60ac8ec",
 }
 
-# Version 20 auto key: 그립 and 플로우 (VER5, VER9) with 비트 키 자동 find the key in the singing,
-# chromatic until then. The melody (1.2 s sung) ends before a key is found, so these renders
-# are the chromatic ones, byte for byte those of the version-20 DLL before the auto key (checked
-# against that DLL when they were recorded): the change is only the key.
-AUTO_KEY_RENDERS = {
+# Version 21, 비트 키 크로매틱: every tune preset is the hard chromatic tune, the nearest
+# semitone at once (tune.native.HARD for 자연, the DLL for the others). 스냅 (VER1) and 에코
+# (VER3) render as before (V19_RENDERS, NO_MIX_DELAY_RENDERS); these are the others.
+CHROMATIC_RENDERS = {
+    "file 2 mix=False":
+        "1d228b23b059c34165958affebd4c7fbf4ba9a0469c6d04204180cb170bfebf5",
+    "live 2 mix=False":
+        "67b6620c0b846190aa43fee3a57c52cf3a621f6d65d1f4decdb15440bdd7fd36",
+    "file 2 mix=True":
+        "4401576e1456a1995590d6db3131d52fbd2794671ee616775e742707b2764ba2",
+    "live 2 mix=True":
+        "8bf07394b5c03169d70357c690cbaa9fad5971b3dcf2d9ae224d7cb64aa47def",
     "file 5 mix=True":
-        "02d0cfc4163b9ae7e236cbd6a23e6af6a4349cddbbbd4e5560a30563d17fb272",
+        "b7ecb40bf08fe289cf4afa2a2817c6642e08ac6b0f9769142fbc55217e7a5b2a",
     "live 5 mix=True":
-        "1052770fd8773d8cbfe84b0727ee8984dd498527b03e1a250792f223dcbed8d8",
+        "70d7d883be7006dd95555a661074d0f4b09915de35d45dbf2692f15de072dd90",
+    "file 7 mix=True":
+        "a71b81ee7dc9d5c7feb1e9fe0933d2f1ae535a14e021bf2d2e09055972167514",
+    "live 7 mix=True":
+        "8231dae80821dfcbb73fbe24d6da9f5d4b0054a04a28a3ff7d3e2f3e30b37ca0",
+    "file 8 mix=True":
+        "dc7ed7bf1dca9448f278f3c2177c65b3d1041cf543c4b5adb1eb3a361a05f1b6",
+    "live 8 mix=True":
+        "574d67f14fd7b7ac9a2213a5c80cf32532bb562c657f917aafeda0465b266a19",
     "file 9 mix=False":
-        "bae57a0aba2c983c2ec68becfde7ce022c2595b6822ee7cb2369387e70880a3a",
+        "fab7582251965e2f73fba76804f428b703fe3b33ad98b640f27c364c869cee94",
     "live 9 mix=False":
-        "ff3e9bb1c71da92be0ca5fdc32ed0950e4a0a37e76011689a88fff9860ec0e69",
+        "4d859de24445a7d744525948a05651ac2cf14f7ba4e182ac39a4a5983a4df3bf",
 }
 
-# VER2 자연 (Classic ON, retune 30 ms, Humanize 30, Flex 0), with and without the 믹스 switch.
-NATURAL_RENDERS = {
+# With a beat key 자연, 글라이드 and 무대 render byte for byte as with the version-20 DLL
+# (recorded with it, A major); 그립 and 플로우 with a key are in V19_RENDERS.
+KEYED_RENDERS = {
     "file 2 mix=False":
-        "2aac299aeb43422a9f278bd7674854a3a74772554b4772535dce366406a66faf",
+        "82de2d5b49b181d617521e300c77fa061904bccb79df729d6cdca5e677900a2a",
     "live 2 mix=False":
-        "18653b064c340a756f46b6635429ca39e80b67582e9382ad64230a70024b9b80",
+        "bf226905a267a126478a6362200bdaf95cb27e3d15f07dfc3535f67da8867210",
     "file 2 mix=True":
-        "f9cccf8a9dc4ec9cc306f0aa01d106c1277107898c2a1f53b54492e01cb22691",
+        "5ee94af446316de9e64a34cf7c2a458ef44dc26dff1dc608616bc4b4242539f9",
     "live 2 mix=True":
-        "d4318502e9bbcf2fb448ab209d2e1c7116dca845bf2f123f1ae61207526801fa",
+        "bd1e6b444e31975d87317b8132b07877614415acb5f9457564c866ffd8db4e19",
+    "file 7 mix=True":
+        "7b1c4c2551461b7225c2e0cd75cddbe1664281dab685c697622307eb4a9b1a13",
+    "live 7 mix=True":
+        "1e74340ce2fcdd348353b8c9b8cb1a399d571881ea00cf8364e961655ecf11b1",
+    "file 8 mix=True":
+        "30e49c4272571a9f5774a252d1e3e6016f1799bc9a8611dca4170dde38aacf70",
+    "live 8 mix=True":
+        "722a5c56fb42410836557d3aacda8315e35b7fc4016a226ec1066d002a4a2aae",
 }
 
 
@@ -336,9 +356,9 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(native.ENGINES[8], 6)
 
     def test_natural_is_classic_with_measured_settings(self):
-        """VER2 자연: the Classic engine at ON with a 30 ms retune, Humanize kept for the
-        vibrato, vibrato ignored when choosing the note, no Flex; 믹스 optional, chromatic
-        while 비트 키 is 자동 (Classic does not look for a key)."""
+        """VER2 자연: with a beat key the Classic engine at ON with a 30 ms retune, Humanize
+        kept for the vibrato, vibrato ignored when choosing the note, no Flex; 믹스 optional.
+        With 비트 키 크로매틱 it is the hard tune (HARD: mode3 MAX's tuner)."""
         from audio_tower.tune.presets import PRESETS, mix_state, version_label
         natural = PRESETS[2]
         self.assertEqual(version_label(2), "자연 VER2")
@@ -347,17 +367,26 @@ class PresetTests(unittest.TestCase):
                          dict(retune_ms=30.0, humanize=30.0, flex=0.0, hysteresis_cents=12.0,
                               eps=0.10, ignore_vibrato=1))
         self.assertTrue(natural.mix_switch)
-        self.assertFalse(natural.built_in_mix)
-        self.assertFalse(natural.finds_key)
+        on = native._classic(tune.VER2, tune.ON, (9, True))
+        self.assertEqual((on.retune_ms, on.humanize, on.ignore_vibrato), (30.0, 30.0, 1))
+        self.assertEqual(native.HARD, dict(retune_ms=0.0, humanize=0.0, flex=0.0,
+                                           hysteresis_cents=3.0, eps=0.10, ignore_vibrato=0))
+        hard = native._classic(tune.VER2, tune.ON)  # no key: 크로매틱
+        self.assertEqual((hard.retune_ms, hard.humanize, hard.flex, hard.hysteresis_cents,
+                          hard.ignore_vibrato), (0.0, 0.0, 0.0, 3.0, 0))
         self.assertEqual(mix_state(2, True, True), (True, ""))
         self.assertEqual(mix_state(2, True, False), (False, ""))
 
-    def test_grip_stage_and_flow_find_the_key_glide_does_not(self):
-        from audio_tower.tune.presets import PRESETS
-        self.assertEqual([v for v, p in PRESETS.items() if p.finds_key], [1, 5, 8, 9])
-        self.assertFalse(any(hasattr(p, "default_key") for p in PRESETS.values()))
+    def test_no_preset_looks_for_a_key(self):
+        """비트 키 크로매틱 is one rule for every preset: no key is found in the singing (the
+        DLL dropped it in version 21), and no preset keeps a key of its own."""
+        from audio_tower.tune.presets import CHROMATIC, CHROMATIC_HINT, PRESETS
+        self.assertEqual(native.DLL_VERSION, 21)
+        self.assertEqual((CHROMATIC, CHROMATIC_HINT), ("크로매틱", "반음 단위"))
+        self.assertFalse(any(hasattr(p, "finds_key") or hasattr(p, "default_key")
+                             for p in PRESETS.values()))
+        self.assertFalse(any("찾습니다" in p.description for p in PRESETS.values()))
         self.assertEqual(PRESETS[9].name, "플로우")
-        self.assertFalse(PRESETS[9].use_mix(True))
 
     def test_no_tune_has_no_version_prefix_and_keeps_pitch_off(self):
         from audio_tower.tune.presets import PRESETS, version_label
@@ -374,15 +403,15 @@ class PresetTests(unittest.TestCase):
         self.assertIsNone(native._classic(grip.engine, grip.strength))
         self.assertIsNone(native._classic(grip.engine, tune.OFF))
 
-    def test_stage_is_a_mixed_auto_key_preset(self):
-        """VER8 무대: its own engine (6) with the built-in mix, no Classic parameters, and no
-        default key - 자동 is the key the DLL finds in the singing."""
+    def test_stage_is_a_mixed_preset(self):
+        """VER8 무대: its own engine (6), no Classic parameters; with the mix (the switch
+        decides, as for every preset but 에코) a tail longer than the others'."""
         from audio_tower.tune.presets import PRESETS, version_label
         stage = PRESETS[8]
         self.assertEqual(version_label(8), "무대 VER8")
         self.assertEqual(native.ENGINES[stage.engine], 6)
-        self.assertTrue(stage.finds_key)
-        self.assertTrue(stage.use_mix(False))
+        self.assertFalse(stage.use_mix(False))
+        self.assertTrue(stage.use_mix(True))
         self.assertIsNone(native._classic(stage.engine, stage.strength))
         self.assertEqual(render.tail_seconds(stage.engine), render.STAGE_TAIL_MAX_SECONDS)
         self.assertGreater(render.STAGE_TAIL_MAX_SECONDS, 2.0)
@@ -511,7 +540,7 @@ class AutoTuneTests(unittest.TestCase):
             source, out = Path(folder) / "in.wav", Path(folder) / "out.wav"
             write_tone(source, 237.0)
             tune.tune_file(source, out, grip.strength, REFERENCE_KEYS[5], version=grip.engine,
-                           mix=grip.built_in_mix)
+                           mix=True)
             self.assertAlmostEqual(measure_hz(out), 246.94, delta=1.0)
 
     def test_grip_limits_vowel_formant_drift_when_pitch_rises(self):
@@ -563,8 +592,9 @@ class AutoTuneTests(unittest.TestCase):
         self.assertLessEqual(sum(252 < p < 272 for p in periods), 5)
         self.assertEqual(data[26700:28000], tuple(samples[26700-tuner.latency:28000-tuner.latency]))
 
-    def test_grip_holds_a_brief_boundary_crossing_and_accepts_deliberate_steps(self):
-        tuner = tune.AutoTune(RATE, version=native.GRIP)
+    def _singer(self, key, version=native.GRIP):
+        """sing(hz, ms) feeds a sine to a live tuner and returns the note it targets after."""
+        tuner = tune.AutoTune(RATE, key=key, version=version)
         self.addCleanup(tuner.close)
         phase = 0.
 
@@ -577,20 +607,38 @@ class AutoTuneTests(unittest.TestCase):
             tuner.process(struct.pack(f"<{len(samples)}h", *samples))
             return tuner.state()[1]
 
+        return tuner, sing
+
+    def test_grip_holds_a_brief_boundary_crossing_and_accepts_deliberate_steps(self):
+        """With a beat key (A major) Grip times its notes: a brief crossing stays on the old
+        note, a centred or held step is taken, and after a phrase a fleeting unfamiliar note
+        is skipped until a long pause clears the phrase."""
+        tuner, sing = self._singer((9, False))
         self.assertAlmostEqual(sing(220, 150), 220, delta=.5)
-        self.assertAlmostEqual(sing(229, 18), 220, delta=.5)
+        self.assertAlmostEqual(sing(240, 18), 220, delta=.5)
         self.assertAlmostEqual(sing(220, 70), 220, delta=.5)
-        self.assertAlmostEqual(sing(233, 25), 233.08, delta=.5)
+        self.assertAlmostEqual(sing(247, 25), 246.94, delta=.5)
         self.assertAlmostEqual(sing(220, 30), 220, delta=.5)
-        self.assertAlmostEqual(sing(229, 60), 233.08, delta=.5)
-        # After a phrase, skip a fleeting unfamiliar note, but accept a
-        # centered semitone and clear the phrase after a long pause.
-        self.assertAlmostEqual(sing(233, 1100), 233.08, delta=.5)
-        self.assertAlmostEqual(sing(242, 44), 233.08, delta=.5)
-        self.assertAlmostEqual(sing(247, 30), 246.94, delta=.5)
+        self.assertAlmostEqual(sing(240, 60), 246.94, delta=.5)
+        self.assertAlmostEqual(sing(247, 1100), 246.94, delta=.5)
+        self.assertAlmostEqual(sing(268, 44), 246.94, delta=.5)
+        self.assertAlmostEqual(sing(277, 30), 277.18, delta=.5)
         tuner.process(bytes(RATE*3))
         self.assertAlmostEqual(sing(247, 150), 246.94, delta=.5)
-        self.assertAlmostEqual(sing(256, 45), 261.63, delta=.5)
+        self.assertAlmostEqual(sing(268, 45), 277.18, delta=.5)
+
+    def test_without_a_key_every_grip_engine_takes_the_nearest_semitone_at_once(self):
+        """비트 키 크로매틱 (DLL v21): the same brief crossing Grip holds with a key is the
+        nearest semitone within 18 ms, in every engine of the Grip family, and so is a note
+        outside any one key (A#, then C#)."""
+        for version in (native.GRIP, native.GLIDE, native.STAGE, native.CLEAN):
+            with self.subTest(version=version):
+                tuner, sing = self._singer(None, version)
+                self.assertAlmostEqual(sing(220, 150), 220, delta=.5)
+                self.assertAlmostEqual(sing(229, 18), 233.08, delta=.5)
+                self.assertAlmostEqual(sing(220, 18), 220, delta=.5)
+                self.assertAlmostEqual(sing(275, 18), 277.18, delta=.5)
+                self.assertEqual(tuner._lib.ta_key(tuner._handle), -1)
 
     def test_grip_rearticulates_a_repeated_a_without_retriggering_on_sustain(self):
         samples = [int((200 if 9000 <= i < 9300 else 10000)*math.sin(2*math.pi*440*i/RATE))
@@ -634,23 +682,55 @@ class AutoTuneTests(unittest.TestCase):
         self.assertGreater(max(ramp)-min(ramp), 6)
         self.assertTrue(all(abs(hz-311.13) < .5 for _, hz in cycles[-20:]))
 
-    def test_clean_locks_without_mix_or_tail(self):
+    def test_clean_without_the_mix_locks_with_no_tail(self):
         with TemporaryDirectory() as folder:
             source, result = Path(folder)/"tone.wav", Path(folder)/"clean.wav"
             size = write_tone(source, 225)
-            tune.tune_file(source, result, version=9, mix=True, key=(3, False))
+            tune.tune_file(source, result, version=9, mix=False, key=(3, False))
             with wave.open(str(result)) as wav:
                 self.assertEqual(wav.getnframes(), size)
                 output = wav.readframes(size)
             self.assertAlmostEqual(measure_hz(result), 233.08, delta=1)
             with wave.open(str(source)) as wav:
                 pcm = wav.readframes(size)
-            live = tune.AutoTune(RATE, version=9, key=(3, False), mix=True)
+            live = tune.AutoTune(RATE, version=9, key=(3, False))
             self.addCleanup(live.close)
             data = b"".join(live.process(pcm[i:i+254]) for i in range(0, len(pcm), 254))
             data += live.process(bytes(RATE))
             self.assertEqual(output, data[2*live.latency:2*(live.latency+size)])
             self.assertFalse(any(data[2*(size+RATE//20):]))
+
+    def test_mix_switch_takes_grip_glide_stage_and_flow(self):
+        """DLL v21: the 믹스 switch decides for 그립, 글라이드, 무대 and 플로우 as for 스냅 and
+        자연. Off, a take is the tune alone: as long as the take, about as loud as sung, no
+        tail. On, the vocal chain follows: levelled louder and a reverb tail (무대: its STAGE
+        room). Both in 크로매틱 and with a key."""
+        def level(samples):
+            return 10 * math.log10(sum(x * x for x in samples) / len(samples) / 32768 ** 2)
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = folder / "voice.wav"
+            frames = write_voice(source, seconds=1.0, hz=237, amplitude=9000)
+            with wave.open(str(source)) as w:
+                sung = level(struct.unpack(f"<{frames}h", w.readframes(frames)))
+            for version in (native.GRIP, native.GLIDE, native.STAGE, native.CLEAN):
+                for key in (None, (9, False)):
+                    with self.subTest(version=version, key=key):
+                        off, on = folder / "off.wav", folder / "on.wav"
+                        tune.tune_file(source, off, tune.ON, key, version=version, mix=False)
+                        tune.tune_file(source, on, tune.ON, key, version=version, mix=True)
+                        with wave.open(str(off)) as w:
+                            self.assertEqual(w.getnframes(), frames)
+                            dry = struct.unpack(f"<{frames}h", w.readframes(frames))
+                        with wave.open(str(on)) as w:
+                            n = w.getnframes()
+                            wet = struct.unpack(f"<{n}h", w.readframes(n))
+                        self.assertLess(abs(level(dry) - sung), 1.5)
+                        self.assertGreater(level(wet[:frames]) - level(dry), 1)  # AutoLevel, comps
+                        tail = (n - frames) / RATE
+                        self.assertGreater(tail, 0.3)
+                        self.assertGreater(level(wet[frames:frames + RATE // 5]), -60)
 
     def test_removed_engine_id_is_ignored(self):
         tuner = tune.AutoTune(RATE, version=tune.VER1)
@@ -688,27 +768,40 @@ class AutoTuneTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "hashes of the MSVC build")
     def test_existing_presets_render_like_v19(self):
-        """Version 20 adds VER8 and removes the mix's delay: VER1/3/4/5/7/9, with and
+        """Version 20 adds VER8 and removes the mix's delay: VER1/3/4/5/9, with and
         without the mix, file and live, are byte-identical to the version-19 DLL, except
         the one preset whose mix had the delay (VER1 스냅 = MAX + mix). That render
         changes only by the delay: the engine test delay_only_in_mode3 shows the new mix is
-        the version-19 MAX mix with its delay return at zero gain, bit for bit."""
+        the version-19 MAX mix with its delay return at zero gain, bit for bit. VER7 글라이드
+        was rendered without a key, which is the hard tune since version 21 (its keyed
+        renders are unchanged: KEYED_RENDERS, engine test api_manual_key_unchanged)."""
         with TemporaryDirectory() as folder:
-            hashes = preset_render_hashes(folder)
+            hashes = preset_render_hashes(folder, versions=(1, 3, 4, 5, 9))
+        # Version 21 adds the 믹스 switch's other side to 그립 (off) and 플로우 (on): new sounds,
+        # not in the table (test_mix_switch_takes_grip_glide_stage_and_flow).
+        hashes = {key: hashes[key] for key in V19_RENDERS}
         self.assertEqual(hashes, V19_RENDERS | NO_MIX_DELAY_RENDERS)
         self.assertEqual({key for key in hashes if hashes[key] != V19_RENDERS[key]}, set(NO_MIX_DELAY_RENDERS))
 
     @unittest.skipUnless(sys.platform == "win32", "hashes of the MSVC build")
-    def test_auto_key_and_natural_renders(self):
-        """그립 and 플로우 without a key (the app's 자동 since the auto key) and 자연."""
+    def test_chromatic_and_keyed_renders(self):
+        """Without a key every preset is the hard chromatic tune (스냅 and 에코 as before);
+        with one 자연, 글라이드 and 무대 render exactly as with the version-20 DLL."""
         with TemporaryDirectory() as folder:
-            hashes = preset_render_hashes(folder, versions=(2, 5, 9), keys={})
-        self.assertEqual(hashes, AUTO_KEY_RENDERS | NATURAL_RENDERS)
+            chromatic = preset_render_hashes(folder, versions=(1, 2, 3, 5, 7, 8, 9), keys={})
+            keyed = preset_render_hashes(folder, versions=(2, 7, 8),
+                                         keys=dict.fromkeys((2, 7, 8), (9, False)))
+        before = {k: v for k, v in (V19_RENDERS | NO_MIX_DELAY_RENDERS).items()
+                  if k.split()[1] in ("1", "3")}
+        expected = before | CHROMATIC_RENDERS  # the 믹스 switch's v21 sides are new: not here
+        self.assertEqual({key: chromatic[key] for key in expected}, expected)
+        self.assertEqual({key: keyed[key] for key in KEYED_RENDERS}, KEYED_RENDERS)
 
-    def test_grip_and_flow_find_the_key_in_the_singing(self):
-        """A D major line: 그립, 무대 and 플로우 report D (2) once they have heard it, 글라이드
-        stays chromatic (-1). A G# passing note sung 35 cents flat then lands on G (in the key)
-        instead of G#. A manual key wins."""
+    def test_no_preset_finds_a_key_in_the_singing(self):
+        """A D major line, then a G# sung 35 cents flat: without a beat key every tune preset
+        tunes it to G# (the nearest semitone; up to version 20 스냅, 그립, 무대 and 플로우 found
+        D major and put it on G) and reports no key. With D major chosen it goes to G."""
+        from audio_tower.tune.presets import PRESETS, TUNES
         notes = [62, 64, 66, 67, 69, 71, 73, 74, 71, 69, 66, 62] * 3 + [69, 68, 69]
         phase, samples = 0.0, []
         for index, note in enumerate(notes):
@@ -717,24 +810,28 @@ class AutoTuneTests(unittest.TestCase):
                 phase += 2 * math.pi * hz / RATE
                 samples.append(int(7000 * sum(math.sin(k * phase) / k for k in range(1, 6)) / 1.6))
         pcm = struct.pack(f"<{len(samples)}h", *samples)
-        for version, found in ((native.GRIP, 2), (native.STAGE, 2), (native.CLEAN, 2), (native.GLIDE, -1)):
+        start = (len(notes) - 2) * (RATE // 4) + RATE // 16
+
+        def passing_note(key, preset):
+            tuner = tune.AutoTune(RATE, preset.strength, key, version=preset.engine, live=False)
+            self.addCleanup(tuner.close)
+            out = struct.unpack(f"<{len(samples)}h", tuner.process(pcm))
+            seg = out[start + tuner.latency:start + tuner.latency + RATE // 8]
+            crossings = [i + seg[i] / (seg[i] - seg[i + 1]) for i in range(len(seg) - 1)
+                         if seg[i] <= 0 < seg[i + 1]]
+            return RATE * (len(crossings) - 1) / (crossings[-1] - crossings[0]), \
+                tuner._lib.ta_key(tuner._handle)
+
+        for version in TUNES:
+            if version == 3:
+                continue  # 에코's echo crosses zero between periods; its tuner is HARD already
             with self.subTest(version=version):
-                tuner = tune.AutoTune(RATE, tune.ON, version=version, live=False)
-                self.addCleanup(tuner.close)
-                out = struct.unpack(f"<{len(samples)}h", tuner.process(pcm))
-                self.assertEqual(tuner.notes_in_use(), found)
-                start = (len(notes) - 2) * (RATE // 4) + RATE // 16
-                seg = out[start:start + RATE // 8]
-                crossings = [i + seg[i] / (seg[i] - seg[i + 1]) for i in range(len(seg) - 1)
-                             if seg[i] <= 0 < seg[i + 1]]
-                hz = RATE * (len(crossings) - 1) / (crossings[-1] - crossings[0])
-                if version == native.GLIDE:
-                    continue
-                self.assertAlmostEqual(hz, 392.0, delta=2)  # G4, not G#4 (415.3)
-                manual = tune.AutoTune(RATE, tune.ON, (9, False), version=version, live=False)
-                self.addCleanup(manual.close)
-                manual.process(pcm)
-                self.assertEqual(manual.notes_in_use(), 9)
+                hz, key = passing_note(None, PRESETS[version])
+                self.assertAlmostEqual(hz, 415.3, delta=3)  # G#4, not G4 (392)
+                self.assertEqual(key, -1)
+                hz, key = passing_note((2, False), PRESETS[version])
+                self.assertLess(hz, 403)  # nearer G: 자연 and 글라이드 still ease in there
+                self.assertEqual(key, 2)
 
     def test_stage_tunes_hard_with_a_long_tail(self):
         """VER8: a 20-cents-sharp note lands on the note, and the take keeps a reverb tail
@@ -856,7 +953,7 @@ class AutoTuneTests(unittest.TestCase):
                 old.ta_version.restype = ctypes.c_int
                 self.assertEqual(old.ta_version(), 6)
                 native._bind(old)
-                for level in (tune.ON, tune.MAX):
+                for level in (tune.ON, tune.MAX):  # 1 s: too short for v6 MAX to find a key
                     with self.subTest(version=tune.VER1, level=level):
                         new_out, old_out = folder / "new.wav", folder / "old.wav"
                         tune.tune_file(source, new_out, level, version=tune.VER1)
@@ -869,13 +966,13 @@ class AutoTuneTests(unittest.TestCase):
             sharp, wide = folder / "sharp.wav", folder / "wide.wav"
             write_tone(sharp, 220 * 2 ** (20 / 1200))
             write_vibrato(wide, 20, 60)
-            for level in (tune.ON, tune.MAX):
+            for level in (tune.ON, tune.MAX):  # with a key: 크로매틱 is the hard tune
                 with self.subTest(version=tune.VER2, level=level):
                     out = folder / "v2.wav"
-                    tune.tune_file(sharp, out, level, version=tune.VER2)
+                    tune.tune_file(sharp, out, level, (9, True), version=tune.VER2)
                     self.assertNotEqual(out.read_bytes(), sharp.read_bytes())
                     self.assertLess(abs(1200 * math.log2(measure_hz(out) / 220)), 3)  # on A3, not +20c
-                    tune.tune_file(wide, out, level, version=tune.VER2)
+                    tune.tune_file(wide, out, level, (9, True), version=tune.VER2)
                     track = cents_track(out)
                     self.assertLess(abs(sum(track) / len(track)), 10)  # vibrato centred on A3
 
@@ -894,7 +991,9 @@ class AutoTuneTests(unittest.TestCase):
             self.assertEqual(calls, [0])  # VER1 selects the original engine
             self.assertEqual((folder / "default.wav").read_bytes(), (folder / "ver1.wav").read_bytes())
 
-    def test_ver3_max_snaps_and_ver2_keeps_vibrato(self):
+    def test_ver3_max_snaps_and_ver2_keeps_vibrato_with_a_key(self):
+        """에코 flattens the vibrato; 자연 keeps it with a beat key and flattens it like 에코
+        in 크로매틱."""
         with TemporaryDirectory() as temp:
             folder = Path(temp)
             source = folder / "vib.wav"
@@ -911,9 +1010,11 @@ class AutoTuneTests(unittest.TestCase):
                 w.setframerate(RATE)
                 w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
             tune.tune_file(source, folder / "v3.wav", tune.MAX, version=tune.VER3)
-            tune.tune_file(source, folder / "v2.wav", tune.ON, version=tune.VER2)
+            tune.tune_file(source, folder / "v2.wav", tune.ON, (9, True), version=tune.VER2)
+            tune.tune_file(source, folder / "hard.wav", tune.ON, version=tune.VER2)
             self.assertLess(cents_spread(folder / "v3.wav"), 5)
             self.assertGreater(cents_spread(folder / "v2.wav"), 15)
+            self.assertLess(cents_spread(folder / "hard.wav"), 5)
 
     def test_out_of_key_mode_keeps_a_held_note_outside_the_key(self):
         """D#4 sung 20 cents sharp in E minor. Strict: VER1 and VER2 자연 (no Flex) pull it

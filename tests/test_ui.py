@@ -652,7 +652,11 @@ class ModeTests(unittest.TestCase):
         self.assertTrue(song.monitor_on, "ON must start listening")
         self.assertEqual(song.monitor.autotune, 2)
         view = song.view
-        self.assertEqual(view.key_box.get(), "자동")
+        self.assertEqual(view.key_box.get(), "크로매틱")
+        # 크로매틱: every preset snaps to the nearest semitone at once, and says so alike.
+        self.assertEqual(view.key_hint.get(), "반음 단위")
+        self.assertIn("크로매틱이면 어느 버전이든", view.key_box.toolTip())
+        self.assertIn("크로매틱이면 어느 버전이든", view.preset_buttons[2].toolTip())
         self.assertEqual(str(view.scale_box.cget("state")), "disabled")
         view.key_box.current(10)          # A
         view.key_box.event_generate("<<ComboboxSelected>>")
@@ -1301,14 +1305,16 @@ class ModeTests(unittest.TestCase):
         self.assertTrue(song.monitor_on)
         self.assertFalse(song.monitor.autotune)
         self.key("j")
-        self.assertEqual(native.calls[-1], ("tune", 1, None, 7, "mix"))
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 7))  # 믹스 off: the tune alone
         self.assertEqual(song.view.listen_buttons[7].cget("text"), "ON")
         self.key("j")
         self.assertTrue(song.monitor_on)
         self.assertFalse(song.monitor.autotune or song.monitor.mix)
         song.shutdown()
 
-    def test_clean_bypasses_mix_during_live_take_and_restores_switch(self):
+    def test_clean_follows_the_mix_switch_live_and_on_the_take(self):
+        """플로우 takes the 믹스 switch like the others (DLL v21): on, its tune is mixed live
+        and on the take; off, it is the tune alone."""
         from test_monitor import FakeNative
 
         song = self.song_app(mix=True)
@@ -1316,37 +1322,37 @@ class ModeTests(unittest.TestCase):
         self.give_headphones(song, native)
         self.show()
         self.key("9")
-        self.assertEqual(native.calls[-1], ("tune", 1, None, 9))  # 자동: the DLL finds the key
-        self.assertFalse(song.view.mix_box.isEnabled())
-        self.assertFalse(song.view.mix_box.isChecked())
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 9, "mix"))  # 크로매틱: the hard tune
+        self.assertTrue(song.view.mix_box.isEnabled())
+        self.assertTrue(song.view.mix_box.isChecked())
         with patch("audio_tower.tune.apply_to_take") as apply:
             song.start()
             self.wait_for(lambda: song.state == "recording")
             song.key_changed((9, False))
-            self.assertEqual(native.calls[-1], ("tune", 1, (9, False), 9))
+            self.assertEqual(native.calls[-1], ("tune", 1, (9, False), 9, "mix"))
             self.key("9")
             self.assertTrue(song.monitor_on)
             self.assertFalse(song.monitor.autotune or song.monitor.mix)
             song.stop()
             self.wait_for(lambda: apply.called and song.state == "idle")
         apply.assert_called_once_with(song.last_file, level=1, key=None, version=9,
-                                      out_of_key=False, mix=False)
-        song.toggle_listen(1)
-        self.assertTrue(song.view.mix_box.isEnabled())
-        self.assertTrue(song.view.mix_box.isChecked())
-        self.assertTrue(song.monitor.mix)
+                                      out_of_key=False, mix=True)
+        song.toggle_listen(9)
+        song.view.mix_box.invoke()
+        self.assertFalse(song.mix)
+        self.assertEqual(native.calls[-1], ("tune", 1, (9, False), 9))  # the tune alone
         song.shutdown()
 
     def test_grip_shortcut_live_take_override_and_bypass(self):
         from test_monitor import FakeNative
 
-        song = self.song_app()
+        song = self.song_app(mix=True)  # 그립 follows the 믹스 switch (DLL v21)
         native = FakeNative(exclusive=False)
         self.give_headphones(song, native)
         self.show()
         self.key("k")
         self.assertEqual(song.autotune_version, 5)
-        self.assertEqual(native.calls[-1], ("tune", 1, None, 5, "mix"))  # 자동: found by the DLL
+        self.assertEqual(native.calls[-1], ("tune", 1, None, 5, "mix"))  # 크로매틱: the hard tune
         self.assertEqual(song.view.listen_buttons[5].cget("text"), "ON")
         with patch("audio_tower.tune.apply_to_take") as apply:
             song.start()
@@ -1568,7 +1574,7 @@ class ModeTests(unittest.TestCase):
         song, native = self.listening_song()
         view = song.view
         song.update_buttons()
-        self.assertEqual(str(view.out_of_key_box.cget("state")), "disabled")  # automatic key
+        self.assertEqual(str(view.out_of_key_box.cget("state")), "disabled")  # 크로매틱
         view.key_box.current(5)  # E (minor)
         view.key_box.event_generate("<<ComboboxSelected>>")
         self.pump()
@@ -1586,7 +1592,7 @@ class ModeTests(unittest.TestCase):
             self.wait_for(lambda: apply.called and song.state == "idle")
         self.assertTrue(apply.call_args.kwargs["out_of_key"])
         view.out_of_key_box.invoke()
-        view.key_box.current(0)  # automatic: the mode has no key to step out of
+        view.key_box.current(0)  # 크로매틱: the mode has no key to step out of
         view.key_box.event_generate("<<ComboboxSelected>>")
         self.pump()
         self.assertEqual(native.calls[-1], ("tune", 2, None, 1))
@@ -1632,10 +1638,9 @@ class ModeTests(unittest.TestCase):
         song.shutdown()
 
     def test_mix_switch_is_off_where_it_changes_nothing(self):
-        """믹스 acts on 스냅, 자연 and 원음 only. Tune off, a built-in mix (VER3 에코's own
-        chain, 그립, 글라이드, 무대) and 플로우 leave it off with the reason; its saved value
-        stays."""
-        from audio_tower.tune.presets import MIX_ALWAYS, MIX_NEEDS_PRESET, MIX_NEVER
+        """믹스 acts on every preset but 에코, whose own chain is the mix. Tune off and 에코
+        leave it off with the reason; its saved value stays."""
+        from audio_tower.tune.presets import MIX_ALWAYS, MIX_NEEDS_PRESET
 
         song, native = self.listening_song()
         song.update_buttons()
@@ -1646,9 +1651,9 @@ class ModeTests(unittest.TestCase):
         song.toggle_listen(1)
         self.assertTrue(box.isEnabled())
         self.assertFalse(box.isChecked())  # the saved value
-        for version, checked, why in ((3, True, MIX_ALWAYS), (5, True, MIX_ALWAYS),
-                                      (7, True, MIX_ALWAYS), (8, True, MIX_ALWAYS),
-                                      (9, False, MIX_NEVER), (4, False, ""), (2, False, "")):
+        for version, checked, why in ((3, True, MIX_ALWAYS), (5, False, ""), (7, False, ""),
+                                      (8, False, ""), (9, False, ""), (4, False, ""),
+                                      (2, False, "")):
             song.toggle_listen(version)
             self.assertEqual((box.isEnabled(), box.isChecked()), (not why, checked), version)
             if why:
@@ -1657,9 +1662,9 @@ class ModeTests(unittest.TestCase):
         self.assertFalse(song.mix)  # never written by a preset's own mix
         box.invoke()
         self.assertTrue(song.mix)
-        song.toggle_listen(9)
-        self.assertFalse(box.isChecked())
-        song.toggle_listen(9)  # tune off: the saved value again
+        song.toggle_listen(3)
+        self.assertTrue(box.isChecked())
+        song.toggle_listen(3)  # tune off: the saved value again
         self.assertEqual((box.isEnabled(), box.isChecked()), (False, True))
         self.assertTrue(song.mix)
         song.shutdown()

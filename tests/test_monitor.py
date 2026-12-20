@@ -269,9 +269,6 @@ class FakeNative:
         self.calls.append(("tune", level, key, version) + (("out of key",) if out_of_key else ())
                           + (("mix",) if mix else ()))
 
-    def key(self):
-        return 0
-
     def output_rms(self):
         return 0.1
 
@@ -356,7 +353,6 @@ class NativeMonitorPathTests(unittest.TestCase):
         self.assertIn(("gain", 0.3), native.calls)
         self.assertIn(("tune", 2, (9, True), 1), native.calls)
         self.assertEqual(monitor.latency_ms, 19)  # 16 ms buffers + 3.0 ms tuner
-        self.assertEqual(monitor.notes_in_use(), 0)
         self.assertEqual(monitor.pitch(), (196.0, 196.0, 0.95))
         self.assertTrue(monitor.active)
         native.timeouts = 1  # the engine stalled (device unplugged)
@@ -421,7 +417,8 @@ class NativeMonitorPathTests(unittest.TestCase):
         monitor.stop()
 
     def test_ver3_selects_mode3_engine_without_classic_preset(self):
-        """VER3 = mode3 (engine 2, presets inside the DLL); VER2 still sends its Classic preset."""
+        """VER3 = mode3 (engine 2, presets inside the DLL); VER2 still sends its Classic
+        preset, the hard one in 크로매틱."""
         from unittest.mock import patch
 
         from audio_tower.platforms.windows.native import NativeMonitor
@@ -441,6 +438,10 @@ class NativeMonitorPathTests(unittest.TestCase):
         self.assertEqual([c[0] for c in lib.calls],
                          ["ta_monitor_set_engine", "ta_monitor_set_classic", "ta_monitor_set_tune"])
         self.assertEqual(lib.calls[0], ("ta_monitor_set_engine", 1))
+        self.assertEqual(lib.calls[1][1]._obj.retune_ms, 0.0)  # 크로매틱: the hard tune
+        lib.calls.clear()
+        monitor.set_autotune(1, (9, True), 2)
+        self.assertEqual(lib.calls[1][1]._obj.retune_ms, 30.0)  # with a key: 자연's own retune
         lib.calls.clear()
         monitor.set_autotune(1, (9, False), binding.GRIP, mix=True)
         self.assertEqual(lib.calls, [("ta_monitor_set_engine", 3), ("ta_monitor_set_mix", 1),

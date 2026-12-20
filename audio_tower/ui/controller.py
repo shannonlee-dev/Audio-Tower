@@ -134,11 +134,11 @@ class RecorderApp:
         self.autotune_on = False
         self.tune_take = tune.OFF
         self.tune_version_take = 1
-        self.autotune_key = None  # (tonic, minor) chosen to match the beat; None = automatic
+        self.autotune_key = None  # (tonic, minor) chosen to match the beat; None = 크로매틱
         self.take_key = None
         self.out_of_key = False  # "키 밖 음 허용": only acts with a chosen key (loose())
         self.take_out_of_key = False
-        # 믹스: optional mixing and reverb on VER1, VER2 and VER4, heard and on the take; saved.
+        # 믹스: optional mixing and reverb after every preset but 에코, heard and on the take; saved.
         self.mix = self.autotune_ready and load_mix(self.config)
         self.take_mix = False
         self.tune_events = queue.Queue()
@@ -352,8 +352,8 @@ class RecorderApp:
             self.view.monitor_output.configure(state="readonly" if ready and idle else "disabled")
             self.update_route(ready and idle)
             self.view.set_key(self.autotune_key, self.autotune_ready and self.state != "tuning")
-            # 믹스 is on only where it changes the sound (스냅, 자연 or 원음 running); elsewhere it
-            # is off with its reason and shows what really happens, its saved value kept.
+            # 믹스 is on wherever it changes the sound (every preset but 에코, whose own chain is
+            # the mix); under 에코 it is off with its reason and shows on, its saved value kept.
             # While no preset can run it is off like the presets, with their reason.
             shown, mix_why = mix_state(self.autotune_version, self.autotune_on, self.mix)
             self.view.mix.set(shown)
@@ -633,7 +633,7 @@ class RecorderApp:
     def begin_tuning(self, path, level, key, version, out_of_key, mix):
         self.state = "tuning"
         name = version_label(version)
-        self.tuning_name = with_mix(name) if mix and not PRESETS[version].built_in_mix else name
+        self.tuning_name = with_mix(name) if mix else name
         self.view.status.set(f"{self.tuning_name} 적용 중…")
         self.update_buttons()
         events = self.tune_events
@@ -693,7 +693,7 @@ class RecorderApp:
         self.tune_version_take = self.autotune_version
         self.take_key = self.autotune_key
         self.take_out_of_key = self.loose(self.autotune_key)
-        self.take_mix = self.mixed() or (self.autotune_on and preset.built_in_mix)
+        self.take_mix = self.mixed()
         self.view.timer.set("00:00")
         self.view.status.set("마이크 여는 중…")
         self.update_buttons()
@@ -811,7 +811,6 @@ class RecorderApp:
             self.view.show_level(level, self.monitor.output_db() if self.monitor_on else None,
                                  self.monitor_on)
             self.check_clipping(level)
-            self.view.show_notes_in_use(self.monitor.notes_in_use() if self.monitor_on else None)
             # Pitch only while the button is ON, even if a muted engine still feeds a take.
             self.view.show_pitch(self.monitor.pitch() if self.monitor_on else None)
         if self.monitor is None:

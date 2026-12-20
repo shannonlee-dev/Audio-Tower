@@ -55,8 +55,17 @@ from PySide6.QtWidgets import (
 
 from ..config import APP_NAME, Mode
 from ..core.meter_text import db_label
-from ..tune import NOTE_NAMES, SOLFEGE, describe_pitch, note_label, notes_name, scale_notes
-from ..tune.presets import DRY, PRESETS, TUNES, version_code, version_label
+from ..tune import NOTE_NAMES, SOLFEGE, describe_pitch, note_label, scale_notes
+from ..tune.presets import (
+    CHROMATIC,
+    CHROMATIC_HINT,
+    CHROMATIC_RULE,
+    DRY,
+    PRESETS,
+    TUNES,
+    version_code,
+    version_label,
+)
 from ..ui.routing import (
     CAUSE,
     ENGINE_DETAIL,
@@ -380,7 +389,7 @@ class TuneButton(QAbstractButton):
         # after the state.
         self.key_text = preset_key(version)
         self.setAccessibleDescription(self._described("꺼짐"))
-        self.setToolTip(f"{label}\n{preset.description}"
+        self.setToolTip(f"{label}\n{preset.description}\n{CHROMATIC_RULE}"
                         + (f"\n켜고 끄기: {self.key_text}" if self.key_text else ""))
         self.setText(label)
         self.clicked.connect(lambda: command(version))
@@ -685,7 +694,7 @@ class SongView:
         self.engine_ready = True  # ta_tune.dll loaded; the controller says otherwise
         self.tune_why = ""  # what keeps the presets off, said under them
         self.route_why = ""  # what keeps the route buttons off, said under them
-        self.mix = Var(True)  # 믹스: optional mixing and reverb on Snap, Natural and No Tune
+        self.mix = Var(True)  # 믹스: optional mixing and reverb after every preset but 에코
         self.out_of_key = Var(False)  # with a key: a held note outside it stays
         self.play_button = None
         self.folder_button = None
@@ -833,18 +842,20 @@ class SongView:
         self.listen_row = presets
         self._add(tune, presets)
         # 믹스 adds VER3's chain without its tuner (compression, EQ, reverb; no delay since
-        # DLL v20), and only after 스냅, 자연 or 원음: elsewhere it is off and says why
-        # (mix_state).
-        mix_words = "스냅, 자연, 원음에 컴프, EQ, 리버브"
+        # DLL v20; 무대 gets its long room) after every preset but 에코, whose own chain is
+        # the mix: there it is off and says why (mix_state).
+        mix_words = "튠 뒤에 컴프, EQ, 리버브"
         self.mix_box = Check(f"믹스: {mix_words}", self.mix,
                              lambda: actions["mix_changed"](self.mix.get()))
         self._add(tune, self._row("믹스", self.mix_box, detail=mix_words, wide=False))
-        # Beat key for the tuner: automatic, or the key and scale of the beat; the notes in
-        # use on their own line under the pickers, in voice green.
+        # Beat key for the tuner: 크로매틱 (all 12 notes, every preset snapping at once), or
+        # the key and scale of the beat; the notes in use on their own line under the
+        # pickers, in voice green.
         self.key_box = Combo()
         self.key_box.setAccessibleName("비트 키")
+        self.key_box.setToolTip(f"{CHROMATIC_RULE}\n키를 고르면 그 키의 음으로, 버전마다 제 방식대로 맞춥니다.")
         self.key_box.setMinimumContentsLength(4)
-        self.key_box.set_values(["자동", *NOTE_NAMES])
+        self.key_box.set_values([CHROMATIC, *NOTE_NAMES])
         self.key_box.current(0)
         self.scale_box = Combo()
         self.scale_box.setAccessibleName("음계")
@@ -1264,6 +1275,7 @@ class SongView:
     def set_listen(self, version: int, on: bool, enabled: bool, why: str = "") -> None:
         """why: what keeps the presets off while enabled is False (the controller knows)."""
         self.autotune_version, self.autotune_on = version, on
+        self._show_key_hint()
         for number, button in self.listen_buttons.items():
             active = on and number == version
             button.show_state("ON" if active else "OFF", "voice" if active else None, enabled,
@@ -1296,6 +1308,7 @@ class SongView:
         set_why(self.out_of_key_box, why)
         self.manual_key = key
         self._show_key_source()
+        self._show_key_hint()
 
     def _key_picked(self):
         """The 비트 키 popups chose: the owner's own key, not 키 찾기's (keyfind.apply picks
@@ -1357,21 +1370,16 @@ class SongView:
             self.marks.play({(self.key_row, None): VOICE})
         self.key_mark = False
 
-    def show_notes_in_use(self, major_tonic) -> None:
-        """Auto mode: show the key the tuner detected so it can be matched to the beat."""
+    def _show_key_hint(self) -> None:
+        """The line under the 비트 키 popups: the notes a chosen key tunes to; 크로매틱 says
+        반음 단위 while a preset tunes (every preset alike), nothing while none does."""
         manual = self.manual_key
         if manual is not None:
             self.key_hint.set(korean_keys(scale_notes(manual)))  # what the tuner will actually use
-        elif not self.autotune_on or not PRESETS[self.autotune_version].strength:
-            self.key_hint.set("")  # off, or 원음: nothing is tuned
-        elif major_tonic is None:
-            self.key_hint.set("")
-        elif major_tonic < 0:
-            # 스냅, 그립, 무대 and 플로우 find the key in the singing; the others stay chromatic.
-            finds = PRESETS[self.autotune_version].finds_key
-            self.key_hint.set("키 듣는 중…" if finds else "반음 단위")
+        elif self.autotune_on and PRESETS[self.autotune_version].strength:
+            self.key_hint.set(CHROMATIC_HINT)
         else:
-            self.key_hint.set("감지: " + korean_keys(notes_name(major_tonic)))
+            self.key_hint.set("")  # off, or 원음: nothing is tuned
 
     def show_pitch(self, sample) -> None:
         """~20x/s from the controller: (detected Hz, target Hz, confidence), or None when the

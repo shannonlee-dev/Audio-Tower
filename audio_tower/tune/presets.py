@@ -10,58 +10,59 @@ class Preset:
     description: str
     engine: int
     strength: int
-    built_in_mix: bool = False
-    # 비트 키 자동: the DLL finds the key in the singing (chromatic until then); otherwise the
-    # preset tunes chromatically until a key is chosen.
-    finds_key: bool = False
     # The sound in two or so plain words: the 녹음실 button's second line, under the name
     # (the VER code is in its tooltip). 원음 has no button, so none.
     sound: str = ""
 
     def use_mix(self, switch: bool) -> bool:
-        return self.built_in_mix or (self.engine != CLEAN and switch)
+        """The 믹스 switch decides for every preset (DLL v21): on, the tune-less vocal chain
+        follows the tune (무대: its STAGE room); off, the tune alone. 에코 ignores it."""
+        return switch
 
     @property
     def always_mixed(self) -> bool:
-        """Mixed whatever the 믹스 switch says: a built-in mix, or a tuning VER3, whose own
-        chain already is the mix (the DLL skips a second one: ta_tune.cpp mixing())."""
-        return self.built_in_mix or (self.engine == VER3 and self.strength != OFF)
+        """Mixed whatever the 믹스 switch says: a tuning VER3 (에코), whose own chain already
+        is the mix (the DLL skips a second one: ta_tune.cpp mixing())."""
+        return self.engine == VER3 and self.strength != OFF
 
     @property
     def mix_switch(self) -> bool:
-        """The 믹스 switch changes this preset's sound (스냅, 자연 and 원음 only)."""
-        return not self.always_mixed and self.engine != CLEAN
+        """The 믹스 switch changes this preset's sound: every one but 에코."""
+        return not self.always_mixed
 
 
 # Every version the studio plays. 4 원음 (DRY) is no tune: the studio shows it as its own
 # switch over the tune presets (TUNES), which are the rest.
 PRESETS = {
-    1: Preset("스냅", "목표 음에 빠르게 붙어 음이 바뀌는 순간이 또렷합니다.", VER1, MAX, finds_key=True,
-              sound="빠르게 딱"),
+    1: Preset("스냅", "목표 음에 빠르게 붙어 음이 바뀌는 순간이 또렷합니다.", VER1, MAX, sound="빠르게 딱"),
     2: Preset("자연", "음정만 살짝 맞추고 비브라토는 그대로 둡니다. 튠 티가 거의 나지 않습니다.", VER2, ON,
               sound="티 안 나게"),
     3: Preset("에코", "음정을 강하게 고정하고 딜레이로 끝음을 반복합니다.", VER3, MAX,
               sound="끝음 메아리"),
     4: Preset("원음", "부른 음정을 그대로 살립니다. 믹스를 켜면 음색과 잔향만 다듬습니다.", VER3, OFF),
-    5: Preset("그립", "스치는 음은 건너뛰고 새 음절은 짧게 꺾어 모음에 단단히 붙입니다. 음계는 부르는 음에서 찾습니다.",
-              GRIP, ON, built_in_mix=True, finds_key=True, sound="음절마다 꺾임"),
-    7: Preset("글라이드", "음을 밀어 올릴 때는 부드럽게 흐르고 끝에서 음정을 잡아 줍니다.", GLIDE, ON, built_in_mix=True,
+    5: Preset("그립", "스치는 음은 건너뛰고 새 음절은 짧게 꺾어 모음에 단단히 붙입니다.",
+              GRIP, ON, sound="음절마다 꺾임"),
+    7: Preset("글라이드", "음을 밀어 올릴 때는 부드럽게 흐르고 끝에서 음정을 잡아 줍니다.", GLIDE, ON,
               sound="흐르다 붙음"),
-    8: Preset("무대", "음을 로봇처럼 평평하게 고정하고, 작고 긴 잔향을 깔아 무대에서 부르는 소리를 냅니다. "
-              "음계는 부르는 음에서 찾습니다.", STAGE, ON, built_in_mix=True, finds_key=True,
-              sound="로봇, 긴 잔향"),
+    8: Preset("무대", "음을 로봇처럼 평평하게 고정합니다. 믹스를 켜면 작고 긴 잔향을 깔아 무대에서 부르는 "
+              "소리를 냅니다.", STAGE, ON, sound="로봇, 긴 잔향"),
     9: Preset("플로우", "랩과 노래가 섞인 곡에 맞습니다. 길게 부르는 모음만 음정을 잡고 말하듯 움직이는 부분은 "
-              "보정을 풀어 줍니다. 믹스는 넣지 않습니다. 음계는 부르는 음에서 찾습니다.", CLEAN, ON, finds_key=True,
-              sound="랩은 그대로"),
+              "보정을 풀어 줍니다.", CLEAN, ON, sound="랩은 그대로"),
 }
 DRY = 4
 TUNES = [version for version in PRESETS if version != DRY]
 
+# 비트 키 without a key: every tune preset snaps to the nearest of all 12 semitones at once
+# (the DLL's hard chromatic tune; tune.native.HARD for 자연). The descriptions above are how
+# each one tunes with a key; mix, formants, echo and room stay theirs either way.
+CHROMATIC = "크로매틱"
+CHROMATIC_HINT = "반음 단위"  # under the 비트 키 popups while a preset tunes without a key
+CHROMATIC_RULE = "비트 키가 크로매틱이면 어느 버전이든 12음 중 가장 가까운 반음에 바로 붙습니다."
+
 
 # What keeps the 믹스 switch off, when it would change nothing: its tooltip while it is off.
-MIX_NEEDS_PRESET = "스냅, 자연 또는 원음을 켜면 믹스를 켜고 끌 수 있습니다."
-MIX_ALWAYS = "이 모드는 믹스가 항상 들어갑니다."
-MIX_NEVER = "플로우는 믹스 없이 음정만 잡습니다."
+MIX_NEEDS_PRESET = "튠 버전이나 원음을 켜면 믹스를 켜고 끌 수 있습니다."
+MIX_ALWAYS = "에코는 믹스가 항상 들어갑니다."
 
 
 def mix_state(version, on, switch):
@@ -73,9 +74,7 @@ def mix_state(version, on, switch):
         return switch, MIX_NEEDS_PRESET
     if preset.mix_switch:
         return switch, ""
-    if preset.always_mixed:
-        return True, MIX_ALWAYS
-    return False, MIX_NEVER
+    return True, MIX_ALWAYS
 
 
 def version_code(version):

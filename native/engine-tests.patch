@@ -1,11 +1,11 @@
 --- a/tests/test_classic.cpp
 +++ b/tests/test_classic.cpp
-@@ -1180,7 +1180,137 @@
+@@ -1180,7 +1180,196 @@
      return x;
  }
  
 -static void api_version_13() { CHECK(ta_version() == 13); }
-+static void api_version_20() { CHECK(ta_version() == 20); }
++static void api_version_21() { CHECK(ta_version() == 21); }
 +
 +// FNV-1a over the exact float values of a render (mantissa and exponent, no type punning).
 +static unsigned long long renderHash(const std::vector<float>& y, unsigned long long h = 1469598103934665603ull) {
@@ -21,7 +21,7 @@
 +    return h;
 +}
 +
-+// D major melody, twice (6 s): long enough for the automatic key to settle.
++// D major melody, twice (6 s): long enough for a key finder to settle (version 20 had one).
 +static std::vector<float> dMajorSong() {
 +    std::vector<float> song;
 +    const int notes[] = {62, 64, 66, 67, 69, 71, 73, 74, 71, 69, 66, 62};
@@ -68,10 +68,32 @@
 +        CHECK(firstDiff(apiRun(t, x, false), want) == x.size());
 +        ta_destroy(t);
 +    }
-+    // Stage and Grip differ (tighter hold), the same Grip object does not remember Stage.
++    // Version 21: Clean (engine 5) takes the mix too (before, it never did): Clean -> mix at
++    // the level set, ON or MAX; without one it is Clean alone.
++    for (int level : {0, 1, 2}) {
++        ta_tuner* t = ta_create_ex(kRate, 0);
++        ta_set_engine(t, 5);
++        ta_set_mix(t, level);
++        ta::GripTune clean(kRate, ta::Clean);
++        ta::VocalChain mix(kRate, false);
++        mix.setLevel(level ? level : 1);
++        std::vector<float> want(x.size());
++        clean.process(x.data(), want.data(), x.size());
++        if (level) mix.process(want.data(), want.data(), x.size());
++        CHECK(firstDiff(apiRun(t, x, false), want) == x.size());
++        CHECK(ta_latency(t) == clean.latency() + (level ? 51 : 0));
++        ta_destroy(t);
++    }
++    // With a key Stage and Grip differ (tighter hold), the same Grip object does not
++    // remember Stage. Without one both are the same hard chromatic tune (version 21).
 +    {
 +        ta::GripTune grip(kRate, ta::Grip), back(kRate, ta::Grip), stage(kRate, ta::Stage);
-+        std::vector<float> a(x.size()), b(x.size()), c(x.size());
++        ta::GripTune hardGrip(kRate, ta::Grip), hardStage(kRate, ta::Stage);
++        for (auto* g : {&grip, &back, &stage}) g->setKey(9, false);
++        std::vector<float> a(x.size()), b(x.size()), c(x.size()), d(x.size()), e(x.size());
++        hardGrip.process(x.data(), d.data(), x.size());
++        hardStage.process(x.data(), e.data(), x.size());
++        CHECK(firstDiff(d, e) == x.size());
 +        back.select(ta::Stage);
 +        back.process(x.data(), b.data(), x.size());
 +        back.select(ta::Grip);
@@ -81,75 +103,166 @@
 +        CHECK(firstDiff(a, b) == x.size());
 +        CHECK(firstDiff(a, c) < x.size());
 +    }
-+    // Automatic key (version 20: Grip and Clean as well as Stage): a D major melody makes
-+    // engines 3, 5 and 6 report D (2); Glide (4) stays chromatic (-1). A manual key wins,
-+    // and the repeated "automatic" call of the live monitor keeps the key found so far.
++    // No key is found in the singing any more (version 21; version 20 found D here for
++    // engines 3, 5 and 6): without a manual key every engine reports chromatic, also for
++    // the live monitor's repeated call; a manual key is reported as set.
 +    {
 +        const auto song = dMajorSong();
-+        for (int engine : {6, 3, 5, 4}) {
-+            const int found = engine == 4 ? -1 : 2;
++        for (int engine : {0, 6, 3, 5, 4}) {
 +            ta_tuner* t = ta_create_ex(kRate, 0);
 +            ta_set_engine(t, engine);
++            ta_set_strength(t, 1.0f);
 +            apiRun(t, song, false);
-+            CHECK(ta_key(t) == found);
++            CHECK(ta_key(t) == -1);
 +            ta_set_key(t, -1, 0);
-+            CHECK(ta_key(t) == found);
++            CHECK(ta_key(t) == -1);
 +            ta_set_key(t, 9, 0);
 +            CHECK(ta_key(t) == 9);
 +            ta_destroy(t);
 +        }
 +    }
-+    std::printf("  C API v20: engine 6 = Stage (Grip notes, tight hold, auto key) + STAGE mix; auto key also for 3 and 5\n");
++    std::printf("  C API v20: engine 6 = Stage (Grip notes, tight hold) + STAGE mix; v21: no key found in the singing, Clean mixes\n");
 +}
 +
-+// Version 20 finds the key in the singing for Grip (3) and Clean (5) too, as Stage (6) did.
-+// With a manual key set the pitch processing is unchanged: renders of every Grip-family
-+// engine with manual keys (and Glide (4), which stays chromatic, without one) hash exactly
-+// as they did before the automatic key (hashes recorded with that build, g++ -O2).
++// With a manual key set the pitch processing of every Grip-family engine is unchanged
++// since version 19: renders with manual keys hash exactly as they did before version 20's
++// automatic key and version 21's hard chromatic tune (hashes recorded with the version 19
++// build, g++ -O2).
 +static void api_manual_key_unchanged() {
 +    const std::vector<float> inputs[] = {dMajorSong(), apiSignal()};
 +    const int keys[][2] = {{9, 0}, {3, 0}, {4, 1}};
 +    struct Expect { int engine; bool manual; unsigned long long hash; };
 +    const Expect expected[] = {
-+        {3, true, 0xc6b64af92608e83full}, {4, true, 0xaf0910bcb27b126bull}, {5, true, 0x141d4dbcbe452b68ull}, {6, true, 0xf8c1acb700415f8dull}, {4, false, 0xa40656fe8254f3e7ull},
++        {3, true, 0xc6b64af92608e83full}, {4, true, 0xaf0910bcb27b126bull}, {5, true, 0x141d4dbcbe452b68ull}, {6, true, 0xf8c1acb700415f8dull},
 +    };
 +    for (const auto& want : expected) {
 +        unsigned long long h = 1469598103934665603ull;
-+        for (const auto& x : inputs) {
-+            if (want.manual) {
-+                for (const auto& key : keys) {
-+                    ta_tuner* t = ta_create_ex(kRate, 0);
-+                    ta_set_engine(t, want.engine);
-+                    ta_set_key(t, key[0], key[1]);
-+                    h = renderHash(apiRun(t, x, false), h);
-+                    ta_destroy(t);
-+                }
-+            } else {
++        for (const auto& x : inputs)
++            for (const auto& key : keys) {
 +                ta_tuner* t = ta_create_ex(kRate, 0);
 +                ta_set_engine(t, want.engine);
++                ta_set_key(t, key[0], key[1]);
 +                h = renderHash(apiRun(t, x, false), h);
-+                CHECK(ta_key(t) == -1);
 +                ta_destroy(t);
 +            }
-+        }
-+        std::printf("  engine %d %s key: render hash %016llx\n", want.engine, want.manual ? "manual" : "no", h);
++        std::printf("  engine %d manual key: render hash %016llx\n", want.engine, h);
 +        CHECK(h == want.hash);
 +    }
++}
++
++// Version 21: without a manual key engines 3 to 6 are a hard chromatic tune. A line sung
++// 20 to 30 cents off lands on the nearest semitone - C#, D# and A# as well as the notes of
++// C major, so no key filter - by 20 ms after each step, Grip's and Stage's 15 ms onset
++// edge included. With a manual key holding all of those notes (Ab major) Glide still
++// trails the voice there.
++static void api_chromatic_is_hard() {
++    const double sung[] = {57.3, 59.7, 61.25, 63.2, 58.3, 65.2};
++    const double seg = 0.3;
++    std::vector<float> x;
++    double phase = 0;
++    for (double m : sung)
++        for (std::size_t i = 0; i < static_cast<std::size_t>(seg * kRate); ++i) {
++            double s = 0;
++            for (int k = 1; k <= 8; ++k) s += std::sin(k * phase) / k;
++            x.push_back(static_cast<float>(0.15 * s));
++            phase += 2 * kPi * 440.0 * std::pow(2.0, (m - 69) / 12) / kRate;
++        }
++    ta::Yin yin(480, 40, 400, 0.1f);
++    // Worst |cents| off the nearest semitone 20..38 ms after each step after the first.
++    const auto worst = [&](int engine, int tonic) {
++        ta_tuner* t = ta_create_ex(kRate, 0);
++        ta_set_engine(t, engine);
++        ta_set_key(t, tonic, 0);
++        const auto y = apiRun(t, x, false);
++        const auto lat = static_cast<std::size_t>(ta_latency(t));
++        double w = 0;
++        for (std::size_t n = 1; n < std::size(sung); ++n) {
++            const std::size_t at = static_cast<std::size_t>((n * seg + 0.020) * kRate) + lat;
++            const auto e = yin.estimate(&y[at], 0.5f, 0.0f);
++            const double midi = e.voiced ? 69 + 12 * std::log2(kRate / e.periodSamples / 440.0) : 0;
++            w = std::max(w, e.voiced ? std::fabs(midi - std::round(sung[n])) * 100 : 1e9);
++        }
++        CHECK(ta_key(t) == tonic);
++        ta_destroy(t);
++        return w;
++    };
++    for (int engine : {3, 4, 5, 6}) {
++        const double hard = worst(engine, -1);
++        std::printf("  engine %d without a key: worst %.1f cents off 20 ms after a step\n", engine, hard);
++        CHECK(hard < 10);
++    }
++    const double grip = worst(3, 8), glide = worst(4, 8);
++    std::printf("  with a key (Ab major): Grip worst %.1f, Glide worst %.1f cents\n", grip, glide);
++    CHECK(glide > 10);
 +}
  
  // C API v11: the mix is mode3's chain without its tuner after engines 0/1 or after mode3
  // at level 0; nothing is added while mode3 tunes; level 0 leaves the output untouched.
-@@ -1344,7 +1474,9 @@
+@@ -1344,7 +1533,10 @@
      engine_switch_crossfades_without_dropout();
      engine_switch_to_and_from_the_chain();
      engine_switch_keeps_the_chain_level();
 -    api_version_13();
-+    api_version_20();
++    api_version_21();
 +    api_stage();
 +    api_manual_key_unchanged();
++    api_chromatic_is_hard();
      api_mix();
      api_gate_off_is_bit_identical();
      api_gate_only_render();
+--- a/tests/test_tune.cpp
++++ b/tests/test_tune.cpp
+@@ -169,22 +169,25 @@
+     return out;
+ }
+ 
+-static void max_strength_snaps_to_the_detected_key() {
++// Audio Tower C API v21: no key is detected from the singing, MAX included. A melody in
++// A minor ending on A#3+20c keeps the A# at both strengths.
++static void max_strength_stays_chromatic_without_a_key() {
+     int keyOn = 0, keyMax = 0;
+     auto on = sungPitches(0.0f, &keyOn);
+     auto mx = sungPitches(1.0f, &keyMax);
+-    std::printf("  last note sung A#3+20c: ON -> midi %.2f, MAX -> midi %.2f (key tonic %d = C major / A minor)\n",
++    std::printf("  last note sung A#3+20c: ON -> midi %.2f, MAX -> midi %.2f (key tonic %d = chromatic)\n",
+                 on.back(), mx.back(), keyMax);
+     CHECK(keyOn == -1);
+-    CHECK(keyMax == 0);
++    CHECK(keyMax == -1);
+     CHECK(std::fabs(on.back() - 58.0) < 0.1);   // chromatic keeps A#
+-    CHECK(std::fabs(mx.back() - 59.0) < 0.1);   // 58.2 in A minor -> nearest in-key note B (0.8 away)
++    CHECK(std::fabs(mx.back() - 58.0) < 0.1);
+     for (std::size_t i = 0; i + 1 < mx.size(); ++i) {
+         CHECK(std::fabs(mx[i] - std::round(mx[i])) < 0.1);  // every note lands exactly
+     }
+ }
+ 
+-// A smooth slide A3 -> C4 (after the key is known) must come out as hard steps.
++// A smooth slide A3 -> C4 (after an A minor melody) must come out as hard semitone steps:
++// no key is detected (C API v21), so MAX steps through A#3 too.
+ static void max_turns_a_slide_into_steps() {
+     for (float strength : {0.0f, 1.0f}) {
+         std::vector<float> x;
+@@ -222,9 +225,7 @@
+         for (int v : visited) std::printf(" %d", v);
+         std::printf("  (%d%% of frames exactly on a note)\n", frames ? 100 * onNote / frames : 0);
+         CHECK(frames > 0 && onNote * 100 / frames >= 80);
+-        if (strength > 0) {
+-            for (int v : visited) CHECK(v == 57 || v == 59 || v == 60);  // only in-key steps: A, B, C
+-        }
++        if (strength > 0) CHECK((visited == std::vector<int>{57, 58, 59, 60}));
+     }
+ }
+ 
+@@ -412,7 +413,7 @@
+     manual_key_and_scale();
+     out_of_key_mode_keeps_held_notes();
+     max_turns_a_slide_into_steps();
+-    max_strength_snaps_to_the_detected_key();
++    max_strength_stays_chromatic_without_a_key();
+     snaps_off_pitch_tones_to_nearest_semitone();
+     unvoiced_noise_passes_bit_exact_after_fixed_latency();
+     silence_stays_silent_and_block_size_does_not_matter();
 --- a/tests/test_vocal.cpp
 +++ b/tests/test_vocal.cpp
 @@ -5,7 +5,9 @@

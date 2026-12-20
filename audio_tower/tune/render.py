@@ -14,7 +14,7 @@ from array import array
 from pathlib import Path
 
 from ..core.takes import raw_original, record_path
-from .native import CLEAN, OFF, ON, STAGE, VER1, VER3, AutoTune
+from .native import OFF, ON, STAGE, VER1, VER3, AutoTune
 
 # Saved mode3 takes keep the reverb/delay tail: until the output stays below -60 dBFS,
 # at most 2 s (VER8 STAGE: 4 s, its room rings for T60 ~2.3 s), with the last 50 ms faded out.
@@ -101,10 +101,8 @@ def tune_file(source: Path, destination: Path, level: int = ON, key=None,
               mix: bool = False) -> None:
     """Tune a mono 16-bit WAV; output is time-aligned with the input (latency removed).
 
-    VER3 (mode3) starts its AutoLevel from the whole take's voiced level and keeps the
-    reverb/delay tail, so its file can be up to tail_seconds(version) longer than the input."""
-    if version == CLEAN:
-        mix = False
+    VER3 (mode3) and the mix start their AutoLevel from the whole take's voiced level and keep
+    the reverb/delay tail, so the file can be up to tail_seconds(version) longer than the input."""
     if level == OFF and not mix:
         raise ValueError("튠 없는 렌더는 할 수 없습니다.")
     ring_out = version == VER3 or mix

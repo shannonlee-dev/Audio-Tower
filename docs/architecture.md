@@ -30,7 +30,7 @@ audio_tower/
 │   ├── mix.py         목소리와 MR 믹스: 재생, 파형, 내보내기
 │   └── monitor.py     라이브 듣기: DLL 엔진 우선, 실패하면 PortAudio duplex
 ├── tune/
-│   ├── native.py      ta_tune.dll 바인딩(C ABI v20), 엔진 번호와 프리셋 상수
+│   ├── native.py      ta_tune.dll 바인딩(C ABI v21), 엔진 번호와 프리셋 상수
 │   ├── presets.py     공개 튠 버전 표(이름, 엔진, 믹스 규칙)
 │   ├── render.py      테이크 오프라인 튠, 잔향 꼬리
 │   ├── notes.py       음 이름, 비트 키 스케일
@@ -128,10 +128,10 @@ native/                vocal-tune-engine에 덧붙이는 패치와 그립 엔진
 `tune/ta_tune.dll`은 같은 저자의 [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(MIT)에 이 저장소의 패치를 더해 빌드한다. 엔진 번호는 0(스냅, 하드튠), 1(자연, Classic), 2(에코·원음·믹스, mode3 보컬 체인), 3(그립), 4(글라이드), 5(플로우), 6(무대)이다.
 
 - `scripts/prepare-grip.sh`가 `VOCAL_TUNE_ROOT`(기본 `../vocal-tune-engine`)의 소스를 `build/` 아래로 복사하고, 그 복사본에만 `native/engine.patch`와 `native/grip_tune.h`를 적용한다. 원래 체크아웃은 수정하지 않는다. 기준 소스는 `.github/workflows/desktop.yml`에 고정한 커밋이다.
-- 기준 커밋 이후의 C API 변경(v14~v20)은 모두 `native/engine.patch`에 있다. `tune/native.py`는 로드할 때 `ta_version()`이 20인지 확인한다.
+- 기준 커밋 이후의 C API 변경(v14~v21)은 모두 `native/engine.patch`에 있다. `tune/native.py`는 로드할 때 `ta_version()`이 21인지 확인한다. v21은 키 없이(비트 키 크로매틱) 모든 엔진을 하드 크로매틱 튠으로 두고(부르는 음에서 키를 찾지 않음), 플로우 엔진(5)에도 믹스를 붙인다.
 - 믹스 스위치(`ta_set_mix`, `ta_monitor_set_mix`)는 튠 단계를 뺀 mode3 체인을 스냅·자연의 튠 뒤나 원음 뒤에 붙인다. 설정은 `song-settings.json`의 `mix`에 저장한다.
 
-Windows에서 네이티브 코드를 바꾸면 WSL에서 DLL을 다시 빌드한 뒤 앱을 빌드한다. Visual Studio x64 C++ 도구와 Windows SDK가 필요하다. 일반 앱 빌드는 저장소의 DLL을 그대로 쓴다. macOS 빌드(`scripts/build-macos.sh`)도 같은 준비 단계를 거친다.
+Windows에서 네이티브 코드를 바꾸면 WSL에서 DLL을 다시 빌드한 뒤 앱을 빌드한다. Visual Studio x64 C++ 도구와 Windows SDK가 필요하다. 교체한 DLL을 옛 DLL을 연 Windows 프로세스(테스트 실행 등)가 아직 쥐고 있으면, 새로 뜬 프로세스도 같은 경로의 옛 이미지를 받는다. 그 프로세스가 끝난 뒤 검증한다(`ta_version()`이나 바뀐 동작으로 확인). 일반 앱 빌드는 저장소의 DLL을 그대로 쓴다. macOS 빌드(`scripts/build-macos.sh`)도 같은 준비 단계를 거친다.
 
 ```bash
 bash scripts/build-grip-windows.sh   # DLL 빌드 후 audio_tower/tune/ta_tune.dll 교체

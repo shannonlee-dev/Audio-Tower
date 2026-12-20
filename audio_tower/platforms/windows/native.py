@@ -89,7 +89,7 @@ class NativeMonitor:
         # Engine, preset and tune go out together: the DLL re-snaps VER1 if they arrive alone.
         # mode3 (VER3) has no preset to send: the tune level picks its ON/MAX chain.
         self._lib.ta_monitor_set_engine(ENGINES[version])
-        params = _classic(version, level)
+        params = _classic(version, level, key)
         if params is not None:
             self._lib.ta_monitor_set_classic(ctypes.byref(params))
         if out_of_key != self._out_of_key:
@@ -100,9 +100,6 @@ class NativeMonitor:
             self._lib.ta_monitor_set_mix(self._mix)
         tonic, minor = key if key is not None else (-1, False)
         self._lib.ta_monitor_set_tune(level, tonic, int(minor))
-
-    def key(self) -> int:
-        return int(self._lib.ta_monitor_key())
 
     def input_rms(self):
         return float(self._lib.ta_monitor_input_rms())
