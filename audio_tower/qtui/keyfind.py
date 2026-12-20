@@ -109,11 +109,11 @@ CLOSED_BODY = "Chrome에서 반주를 재생한 뒤 분석 시작을 누르세�
 RECORDING_TITLE = "녹음 중에는 분석할 수 없습니다"
 RECORDING_BODY = "녹음이 MR을 받는 동안에는 Chrome 소리를 따로 들을 수 없습니다.\n녹음을 마친 뒤 누르세요."
 RECORDING_WHY = "녹음을 마치면 분석할 수 있습니다."
-ENGINE_TITLE = "Chrome 소리를 들을 수 없습니다"
-# The title says what cannot happen; the body names the cause once, then the fix. The start
-# button's tooltip stands alone, so it says both.
+ENGINE_TITLE = "키 찾기를 쓸 수 없습니다"
+# The title says what cannot happen (the app's own engine is missing, not Chrome); the body
+# names the cause once, then the fix. The start button's tooltip stands alone, so it says both.
 ENGINE_BODY = "튠 엔진을 불러오지 못했습니다.\n앱을 다시 설치하세요."
-ENGINE_WHY = "튠 엔진을 불러오지 못해 Chrome 소리를 들을 수 없습니다. 앱을 다시 설치하세요."
+ENGINE_WHY = "튠 엔진을 불러오지 못해 키 찾기를 쓸 수 없습니다. 앱을 다시 설치하세요."
 NO_NOTES = "음을 찾지 못했습니다.\n반주의 다른 부분을 재생하고 다시 누르세요."
 CANCELLED = "분석을 멈췄습니다.\n다시 누르면 처음부터 듣습니다."
 START, CANCEL = "분석 시작", "취소"

@@ -27,6 +27,28 @@ from ..core.scenes import (
 )
 from .routing import listeners_name, obj, subject, toward
 
+
+class Notice(str):
+    """A sentence for the toolbar's notice that carries shorter forms of itself (brief), the
+    point first, said in order when the whole does not fit beside the status at 1280; the
+    whole is then the tooltip and what a screen reader hears. It is the whole sentence as a
+    str, so it compares and joins as one."""
+
+    brief: tuple = ()
+
+    def __new__(cls, text: str, *brief: str):
+        notice = super().__new__(cls, text)
+        notice.brief = tuple(b for b in brief if b and b != text)
+        return notice
+
+
+def few(names) -> str:
+    """Names for a short notice: one or two as they are, more as the first and how many
+    others (마이크 외 2개)."""
+    names = list(names)
+    return ", ".join(names) if len(names) <= 2 else f"{names[0]} 외 {len(names) - 1}개"
+
+
 # Why a scene is not recalled now, by the controller's state: a take is never interrupted.
 REFUSED = {
     "loading": "장치 목록을 읽는 중이라",
@@ -47,8 +69,8 @@ WAIT = {
 PARTS = {"mic": "마이크", "voice": "목소리 송출", "local": "듣는 장치", "mirror": "동시 듣기",
          "share": "Chrome 공유", "record": "녹화 소리 설정"}
 CABLE = "가상 마이크"  # the device a scene sends to, named as its card names it
-UNSAVED = "설정 파일에 쓸 수 없어 장면이 이번 실행에만 남습니다."
-KEYFIND_STOPPED = "Chrome 공유를 켜려고 키 찾기 분석을 멈췄습니다."
+UNSAVED = Notice("설정 파일에 쓸 수 없어 장면이 이번 실행에만 남습니다.", "장면이 이번 실행에만 남습니다.")
+KEYFIND_STOPPED = Notice("Chrome 공유를 켜려고 키 찾기 분석을 멈췄습니다.", "키 찾기 분석을 멈췄습니다.")
 
 
 def voice_route(desk) -> str:
@@ -284,13 +306,19 @@ def recalled_text(outcome: Outcome, done: str = "불러왔습니다") -> str:
 
     Short and outcome first, so it fits beside the status at 1280: what was left out and
     that the rest came in. Why (the device is not connected) stays on the 장면 button's
-    tooltip while its "일부 빠짐" shows, after the notice has gone."""
+    tooltip while its "일부 빠짐" shows, after the notice has gone. Where the whole does not
+    fit, its brief says the part that matters (목소리 송출만 못 바꿨습니다): 만 keeps that
+    the rest came in."""
     if outcome.gone:
         what = ", ".join(outcome.gone)
-        return f"{what} 빼고 {done}."
+        several = f"{few(outcome.gone)}만 빼고 {done}." if len(outcome.gone) > 1 else ""
+        return Notice(f"{what} 빼고 {done}.", several, f"장치 {len(outcome.gone)}개만 빼고 {done}.")
     if outcome.failed:
-        what = ", ".join(PARTS[part] for part in outcome.failed)
-        return f"{what}{obj(what)} 바꾸지 못하고 나머지를 {done}."
+        names = [PARTS[part] for part in outcome.failed]
+        what = ", ".join(names)
+        missed = "못 바꿨습니다" if done == "불러왔습니다" else f"못 {done}"
+        return Notice(f"{what}{obj(what)} 바꾸지 못하고 나머지를 {done}.",
+                      f"{few(names)}만 {missed}.", f"{len(names)}가지만 {missed}.")
     if outcome.keyfind:
         return KEYFIND_STOPPED
     return ""
@@ -467,7 +495,8 @@ class SceneBook:
     def refused(self, desk, name) -> str:
         """Why the scene cannot be recalled now ("" when it can)."""
         why = REFUSED.get(desk.app.state, "")
-        return f"{why} ‘{name}’{obj(name)} 불러오지 않았습니다." if why else ""
+        return Notice(f"{why} ‘{name}’{obj(name)} 불러오지 않았습니다.", f"{why} 불러오지 않았습니다.",
+                      "장면을 불러오지 않았습니다.") if why else ""
 
     def in_slot(self, slot) -> str:
         """The name of the scene in a slot ("" while it is empty)."""
@@ -580,10 +609,13 @@ class SceneBook:
         after = capture(desk)
         self.undo = replace(kept, after=after) if kept else None
         what = ", ".join(back)
+        # The brief says what came in first; the device that came back is the tooltip's.
         if outcome.gone:
-            text = f"{what}{subject(what)} 연결되어 ‘{scene.name}’의 그 부분을 불러왔습니다."
+            text = Notice(f"{what}{subject(what)} 연결되어 ‘{scene.name}’의 그 부분을 불러왔습니다.",
+                          f"{few(back)} 부분을 불러왔습니다.", "장면의 일부를 더 불러왔습니다.")
         else:
-            text = f"{what}{subject(what)} 연결되어 ‘{scene.name}’{obj(scene.name)} 마저 불러왔습니다."
+            text = Notice(f"{what}{subject(what)} 연결되어 ‘{scene.name}’{obj(scene.name)} 마저 불러왔습니다.",
+                          f"‘{scene.name}’{obj(scene.name)} 마저 불러왔습니다.", "장면을 마저 불러왔습니다.")
         if outcome.failed and not outcome.gone:
             text = recalled_text(outcome)
         return Finished(scene.name, tuple(back), before, after, text)

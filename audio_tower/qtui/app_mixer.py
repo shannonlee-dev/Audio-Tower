@@ -448,7 +448,8 @@ class Elided(QLabel):
     Sentences are cut at the end. A device name is cut in the middle (``mode=ElideMiddle``):
     its end, such as (Realtek(R) Audio) or (VB-Audio Virtual Cable), tells two devices apart.
     A list can carry a brief (configure(brief=...): 내 목소리와 앱 3개), said instead of the
-    whole when the whole does not fit, so the line sums up instead of stopping mid-word."""
+    whole when the whole does not fit, so the line sums up instead of stopping mid-word.
+    brief may also be several, shortest last: the first that fits is said."""
 
     def __init__(self, tone=None, size=13, weight="regular", tabular=False,
                  mode=Qt.TextElideMode.ElideRight):
@@ -486,7 +487,8 @@ class Elided(QLabel):
         metrics, room = self.fontMetrics(), max(0, self.width())
         said = self._full
         if self._brief and metrics.horizontalAdvance(said) > room:
-            said = self._brief
+            briefs = (self._brief,) if isinstance(self._brief, str) else self._brief
+            said = next((b for b in briefs if metrics.horizontalAdvance(b) <= room), briefs[-1])
         shown = metrics.elidedText(said, self._mode, room)
         if shown != self.text():
             self.setText(shown)

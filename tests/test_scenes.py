@@ -295,6 +295,15 @@ class RecallTests(unittest.TestCase):
         outcome = scenes.recall(d, GAME)
         self.assertEqual(outcome.failed, ("share",))
         self.assertEqual(scenes.recalled_text(outcome), "Chrome 공유를 바꾸지 못하고 나머지를 불러왔습니다.")
+        # Where the whole does not fit beside the status, the point first: 만 keeps that the
+        # rest came in.
+        self.assertEqual(scenes.recalled_text(outcome).brief[0], "Chrome 공유만 못 바꿨습니다.")
+        three = scenes.Outcome(failed=("voice", "share", "record"))
+        self.assertEqual(scenes.recalled_text(three, "되돌렸습니다").brief,
+                         ("목소리 송출 외 2개만 못 되돌렸습니다.", "3가지만 못 되돌렸습니다."))
+        two = scenes.Outcome(gone=("JBL Tour Pro 3", "AirPods Pro"))
+        self.assertEqual(scenes.recalled_text(two).brief,
+                         ("JBL Tour Pro 3, AirPods Pro만 빼고 불러왔습니다.", "장치 2개만 빼고 불러왔습니다."))
 
     def test_key_finding_stops_for_the_share_and_says_so(self):
         d = desk()
@@ -368,6 +377,7 @@ class RecallTests(unittest.TestCase):
             d.calls.clear()
             done = book.finish(d)
             self.assertEqual(done.text, "JBL Tour Pro 3이 연결되어 ‘커버 녹음’을 마저 불러왔습니다.")
+            self.assertEqual(done.text.brief, ("‘커버 녹음’을 마저 불러왔습니다.", "장면을 마저 불러왔습니다."))
             self.assertEqual((done.name, done.back, done.after), ("커버 녹음", ("JBL Tour Pro 3",), COVER))
             self.assertEqual(d.calls, [("mirror", 2)])  # 동시 듣기, as its click brings it in
             self.assertEqual(scenes.capture(d), COVER)
@@ -1173,6 +1183,94 @@ class ConsoleSceneTests(unittest.TestCase):
             desk.marks._step()
         self.assertFalse(desk.marks.motion.isActive())
         self.assertEqual(desk.summary.flashes, {})
+
+
+    def test_a_load_of_only_the_record_picks_marks_the_summary(self):
+        """The real path, with 녹화 소리's page built (its popups hold the picks): a scene
+        that differs only in 녹화 소리 marks the summary band's 녹화 part, loaded on 소리 길
+        or on the 녹화 page."""
+        from audio_tower.qtui import theme
+
+        app, desk = self.start()
+        desk.show_video()
+        desk.show_map()
+        self.assertIsNotNone(desk.video)
+        self.save(desk, "녹화만")
+        book = desk.scenes
+        picks = ("all", "raw", "separate")
+        self.assertNotEqual(desk.record_picks(), picks)
+        book.overwrite("녹화만", replace_setup(book.scenes[0].setup, record=picks))
+        desk.clear_scene_undo()
+        desk.render()
+        with patch.object(theme, "motion", return_value=False):
+            desk.scene_key(1)
+        self.assertEqual(desk.record_picks(), picks)
+        self.assertEqual(desk.summary.flashes, {2: (None, 1.0)})
+        desk.marks.timer.timeout.emit()
+        desk.take_back_scene()
+        self.assertNotEqual(desk.record_picks(), picks)
+        desk.marks.clear()
+        # Loaded on the 녹화 page itself: the mark waits for 소리 길.
+        desk.show_video()
+        desk.scene_key(1)
+        self.assertIsNotNone(desk.pending_marks)
+        with patch.object(theme, "motion", return_value=False):
+            desk.show_map()
+        self.assertEqual(desk.summary.flashes, {2: (None, 1.0)})
+
+
+    def test_every_scene_notice_shows_its_point_at_1280(self):
+        """At 1280 the notice has about 260 px (less beside 되돌리기): each scene notice
+        shows whole or as one of its short forms, never cut with …; the whole is the
+        tooltip and what a screen reader hears."""
+        from audio_tower.ui import scenes as ui_scenes
+
+        app, desk = self.start()
+        self.root.resize(1280, 760)
+        self.root.show()
+        self.addCleanup(self.root.hide)
+        long = "아주 긴 이름의 다섯 번째 장면이에요"
+        outcomes = [ui_scenes.Outcome(failed=("voice",)), ui_scenes.Outcome(failed=("share", "record")),
+                    ui_scenes.Outcome(failed=("mic", "voice", "local", "share")),
+                    ui_scenes.Outcome(gone=("JBL Tour Pro 3",)), ui_scenes.Outcome(keyfind=True)]
+        texts = [ui_scenes.recalled_text(o, done) for o in outcomes
+                 for done in ("불러왔습니다", "되돌렸습니다")]
+        texts += [ui_scenes.UNSAVED, ui_scenes.KEYFIND_STOPPED,
+                  ui_scenes.Notice(f"JBL Tour Pro 3이 연결되어 ‘{long}’를 마저 불러왔습니다.",
+                                   f"‘{long}’를 마저 불러왔습니다.", "장면을 마저 불러왔습니다.")]
+        note = desk.toolbar.note
+        for page in (desk.show_map, desk.show_video, desk.show_studio):
+            page()
+            for text in texts:
+                for undo in (False, True):
+                    if undo:
+                        desk.offer_scene_undo(text)
+                    else:
+                        desk.say(text)
+                    self.pump(0.02)
+                    shown = note.text()
+                    with self.subTest(page=page.__name__, text=text, undo=undo):
+                        self.assertNotIn("…", shown)
+                        self.assertIn(shown, (text, *text.brief))
+                        if shown != text:
+                            self.assertEqual(note.toolTip(), text)
+                        self.assertEqual(note.accessibleDescription(), text)
+                    desk.clear_scene_undo()
+                    desk.say("")
+        # Each of the console's own: a long name gives way to 장면.
+        for name in ("게임", long):
+            self.save(desk, name)
+        desk.show_map()
+        desk.delete_scene(long)
+        self.pump(0.02)
+        self.assertEqual(note.full(), f"‘{long}’를 삭제했습니다.")
+        self.assertEqual(note.text(), "장면을 삭제했습니다.")
+        desk.restore_scene()
+        self.pump(0.02)
+        self.assertNotIn("…", note.text())
+        desk.overwrite_scene(long)
+        self.pump(0.02)
+        self.assertNotIn("…", note.text())
 
 
 def capture_of(desk):

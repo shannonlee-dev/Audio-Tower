@@ -495,8 +495,11 @@ class Toolbar(QWidget):
 
     def say(self, text: str, tone: str = "quiet") -> None:
         """The notice beside the controls: one sentence, yellow (amber) when something needs
-        the owner's attention; "" clears it."""
-        self.note.configure(text=text, tone=tone)
+        the owner's attention; "" clears it. A scene's notice (ui.scenes.Notice) carries
+        shorter forms, the point first, said when the whole does not fit (at 1280 there is
+        about 260 px, less beside 되돌리기); the whole is then the tooltip, and it is always
+        what a screen reader hears."""
+        self.note.configure(text=text, tone=tone, brief=getattr(text, "brief", ()) or "")
         self.note.setAccessibleDescription(text)
         announce(self.note, text)  # a load, a refusal, a deletion: said once, as it appears
 

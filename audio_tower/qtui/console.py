@@ -87,6 +87,7 @@ from ..ui.scenes import (
     KEYFIND_STOPPED,
     REFUSED,
     WAIT,
+    Notice,
     SceneBook,
     capture,
     describe,
@@ -1547,7 +1548,8 @@ class Console:
         if book.undo is None or book.undo is prior:
             return  # nothing changed (or refused, or an empty slot): the notice says it
         name = book.undo.name
-        self.offer_scene_undo(text or f"‘{name}’{obj(name)} 불러왔습니다.", kind="recall",
+        self.offer_scene_undo(text or Notice(f"‘{name}’{obj(name)} 불러왔습니다.", "장면을 불러왔습니다."),
+                              kind="recall",
                               tone="amber" if text else "quiet", focus=(focus, keyed))
 
     def recall_scene(self, name):
@@ -1561,7 +1563,7 @@ class Console:
         name = self.scenes.undo.name if self.scenes.undo else ""
         text = self._loaded(lambda: self.scenes.take_back(self))
         if say_done and name and not text:
-            self.say(f"‘{name}’ 불러오기를 되돌렸습니다.")
+            self.say(Notice(f"‘{name}’ 불러오기를 되돌렸습니다.", "불러오기를 되돌렸습니다."))
 
     def _loaded(self, load):
         """Run a load (a recall, a take-back) and show what it did: its notice, and on 소리
@@ -1693,7 +1695,10 @@ class Console:
             self.note_id = None
         if tone is None:
             tone = "amber" if note else "quiet"
-        self.toolbar.say(f"{text} {note}".strip(), tone)
+        # With a note (the file could not be written) the note is the point when both do
+        # not fit; without one, the sentence's own short forms.
+        self.toolbar.say(Notice(f"{text} {note}".strip(), *(getattr(note, "brief", ()) if note
+                                                            else getattr(text, "brief", ()))), tone)
         back = ("불러오기 전 설정으로 돌아갑니다" if kind == "recall"
                 else "되돌리면 장면이 그대로 돌아옵니다")
         self.scene_undo.setToolTip(f"{text.rstrip('.')}. {back}")
@@ -1755,7 +1760,8 @@ class Console:
         note = self.scenes.restore()
         self.clear_scene_undo()
         verb = "삭제" if removed.kind == "delete" else "덮어쓰기"
-        self.say(note or f"‘{removed.scene.name}’ {verb}를 되돌렸습니다.", tone="amber" if note else "quiet")
+        self.say(note or Notice(f"‘{removed.scene.name}’ {verb}를 되돌렸습니다.", f"장면 {verb}를 되돌렸습니다."),
+                 tone="amber" if note else "quiet")
         self.render()
 
     def save_scene(self):
@@ -1767,7 +1773,8 @@ class Console:
     def overwrite_scene(self, name):
         """덮어쓰기, at once: the scene takes the setup now; 되돌리기 puts the old one back."""
         note = self.scenes.overwrite(name, capture(self))
-        self.offer_scene_undo(f"‘{name}’{obj(name)} 현재 상태로 덮어썼습니다.", note)
+        self.offer_scene_undo(Notice(f"‘{name}’{obj(name)} 현재 상태로 덮어썼습니다.",
+                                     f"‘{name}’{obj(name)} 덮어썼습니다.", "장면을 덮어썼습니다."), note)
         self.render()
 
     def rename_scene(self, name):
@@ -1778,7 +1785,7 @@ class Console:
         """삭제, at once: its slot stays empty (no other scene changes number); 되돌리기
         puts it back as it was."""
         note = self.scenes.delete(name)
-        self.offer_scene_undo(f"‘{name}’{obj(name)} 삭제했습니다.", note)
+        self.offer_scene_undo(Notice(f"‘{name}’{obj(name)} 삭제했습니다.", "장면을 삭제했습니다."), note)
         self.render()
 
     def order_scenes(self):

@@ -775,6 +775,10 @@ class KeyFinderPageTests(unittest.TestCase):
         self.assertTrue(page.start_button.isEnabled())
         page = self.make(capture, engine=False)
         self.assertEqual(page.title.full(), ENGINE_TITLE)
+        # The cause is the app's own engine, so nothing on the page blames Chrome.
+        self.assertNotIn("Chrome", ENGINE_TITLE)
+        self.assertNotIn("Chrome", page.start_button.toolTip())
+        self.assertIn("튠 엔진", page.start_button.toolTip())
         self.assertFalse(page.start_button.isEnabled())
         # The body names the cause once; no progress row for a run that cannot start.
         self.assertNotIn("Chrome", page.body.text())
