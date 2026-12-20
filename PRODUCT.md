@@ -41,8 +41,8 @@ Not a mixer full of faders, and not a generic routing matrix: a live signal map 
 
 ## Capabilities and Constraints
 
-- Views: 소리 지도 (home), 앱별 믹서, 녹화 소리 (Xbox Game Bar helper: which sounds a recording carries), 녹음실 (studio: tune versions VER1 Snap, VER3 Echo, VER4 Pure, VER5 Grip and VER7 Glide with ON/OFF, mix, beat key, takes, MR mix window with sync and export).
-- Map rules (docs/architecture.md "소리 지도 규칙"): draw real paths only; every sounding output is an active node; edges switch their own connection; Windows always sends to exactly one default output and the app says so instead of pretending otherwise.
+- Views: 소리 길 (home), 앱별 믹서, 녹화 소리 (Xbox Game Bar helper: which sounds a recording carries), 녹음실 (studio: tune presets 스냅, 자연, 에코, 원음, 그립, 글라이드, 무대, 플로우 with ON/OFF, mix, beat key, takes, MR mix window with sync and export), 키 찾기 (finds the beat key from Chrome's sound). Saved 장면 (scenes) recall routing in one step.
+- Path rules (docs/architecture.md "소리 길 규칙"): draw real paths only; every sounding output is an active node; edges switch their own connection; Windows always sends to exactly one default output and the app says so instead of pretending otherwise.
 - Levels: dBFS readouts (3 s RMS), final input target about -20 dBFS.
 - The app starts with every output off; nothing sends on its own.
 - Windows only; VB-CABLE required for the virtual mic; Chrome sharing via process loopback (DLL v12+).

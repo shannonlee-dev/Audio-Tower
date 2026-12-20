@@ -1,20 +1,19 @@
 # Audio Tower
 
-PC 소리가 어디로 흐르는지 노선도로 보여 주고, 선을 눌러 바로 켜고 끄는 Windows 오디오 앱입니다.
-음정 보정(튠)한 목소리를 음성 채팅으로 보내고, MR과 함께 녹음할 수 있습니다.
+PC 소리가 어디서 나서 어디로 가는지 한 화면에 보여 주고, 연결선을 눌러 바로 켜고 끄는 Windows 오디오 앱입니다.
+음정을 보정(튠)한 목소리를 음성 채팅으로 보내고, PC에서 튼 MR과 함께 녹음할 수 있습니다.
 
-![마이크 켜기를 누르면 마이크 → 하드튠 → 내 출력 장치 경로가 초록 실선으로 켜졌다가, 다시 누르면 꺼지는 소리 지도](docs/images/demo.gif)
-
-[주요 기능](#주요-기능) · [요구 사항](#요구-사항) · [설치](#설치) · [빠른 시작](#빠른-시작) · [사용 안내](docs/usage.md) · [파일과 데이터](#파일과-데이터) · [한계](#알려진-한계) · [개발](#개발)
+![소리 길에서 내 목소리를 켜면 마이크에서 튠을 거쳐 듣는 장치와 가상 마이크까지 연결선이 그려지고, 다시 끄면 선이 빠지는 화면](docs/images/demo.gif)
 
 ## 주요 기능
 
-- **소리 지도**: 마이크 → 튠 → 이어폰·가상 마이크, Chrome·다른 앱 → Windows → 장치의 경로를 Windows가 알려 주는 실제 상태로 그립니다. 선을 누르면 그 구간이 켜지거나 꺼집니다.
-- **튠한 목소리 송출**: 보정한 목소리를 VB-CABLE 가상 마이크로 보내면서 같은 소리를 듣는 장치로 듣습니다.
+- **소리 길**: 내 목소리, Chrome, 다른 앱의 소리가 튠과 Windows 기본 출력을 거쳐 가상 마이크와 듣는 장치로 가는 경로를 Windows가 알려 주는 실제 상태로 그립니다. 연결선을 누르면 그 길이 켜지거나 꺼집니다.
+- **튠한 목소리 송출**: 보정한 목소리를 VB-CABLE 가상 마이크로 보내면서 같은 소리를 이어폰으로 듣습니다.
 - **Chrome 소리 공유**: Chrome에서 재생하는 소리만 골라 가상 마이크로 보냅니다.
 - **앱별 믹서**: 앱마다 Windows 음량과 음소거를 바꾸고, 최대 400%까지 추가로 증폭합니다.
 - **녹화 소리**: Xbox Game Bar로 녹화할 때 영상에 어떤 소리가 들어갈지 미리 보여 줍니다.
-- **녹음실**: 실시간 튠(스냅, 에코, 원음, 그립, 글라이드, 클린)으로 녹음하고, PC에서 튼 MR을 함께 녹음해 믹스 창에서 싱크를 맞춰 WAV로 내보냅니다.
+- **녹음실**: 일곱 가지 실시간 튠 버전이나 원음으로 녹음하고, MR을 함께 녹음해 믹스 창에서 싱크를 맞춰 WAV로 내보냅니다.
+- **키 찾기**와 **장면**: Chrome 반주의 키를 찾아 녹음실에 넣고, 자주 쓰는 장치·송출 설정을 저장해 단축키로 불러옵니다.
 
 | 앱별 믹서 | 녹화 소리 | 녹음실 |
 |---|---|---|
@@ -27,38 +26,32 @@ PC 소리가 어디로 흐르는지 노선도로 보여 주고, 선을 눌러 �
 - [VB-CABLE](https://vb-audio.com/Cable/). 가상 마이크로 보낼 때 필요합니다.
 - 48 kHz를 지원하는 마이크와 이어폰. 튠 듣기 엔진은 48 kHz로만 동작합니다.
 
-소스에서 빌드하려면 다음도 필요합니다.
-
-- Windows용 [uv](https://docs.astral.sh/uv/), 또는 Windows Python 3.12 이상(Python Launcher 포함. 빌드할 때 uv를 자동으로 설치합니다)
-- .NET 10 SDK
-- Volume Booster 소스. 기본 위치는 `%USERPROFILE%\__dev\volume-booster`이고, 다른 곳에 있으면 `VOLUME_BOOSTER_ROOT`로 지정합니다.
-
 ## 설치
 
-### 이 PC에서 빌드해 설치
+### 소스에서 빌드해 이 PC에 설치
 
-프로젝트 폴더의 `build.bat`를 실행합니다. WSL에서는 다음 명령을 씁니다.
+빌드에는 다음이 더 필요합니다.
+
+- Windows용 [uv](https://docs.astral.sh/uv/), 또는 Python Launcher가 있는 Windows Python 3.12 이상(uv를 자동으로 설치합니다)
+- .NET 10 SDK
+- Volume Booster 소스. 기본 위치는 `%USERPROFILE%\__dev\volume-booster`이고, 다른 곳이면 `VOLUME_BOOSTER_ROOT`로 지정합니다.
+
+프로젝트 폴더의 `build.bat`를 실행합니다. WSL에서는 다음과 같습니다.
 
 ```bash
 WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
 ```
 
-`build.bat`는 다음을 순서대로 합니다.
+`build.bat`는 `uv.lock`대로 `.venv-win`을 맞추고 테스트를 실행한 뒤, 볼륨 엔진과 EXE를 빌드하고 `dist\AudioTower-windows.zip`을 만들어 검증합니다. 마지막으로 `%LOCALAPPDATA%\Programs\AudioTower\`에 설치하고 바탕화면에 **Audio Tower** 바로가기를 만듭니다. `Build succeeded`가 출력되면 성공입니다.
 
-1. [uv](https://docs.astral.sh/uv/)로 `.venv-win`에 `uv.lock`의 의존성을 맞춘 뒤 테스트를 실행합니다. uv가 없으면 `py -3 -m pip install --user uv`로 먼저 설치합니다.
-2. EXE와 배포용 `dist\AudioTower-windows.zip`을 만들고 검증합니다.
-3. `%LOCALAPPDATA%\Programs\AudioTower\`에 설치하고 바탕화면 바로가기를 만듭니다.
-
-`Build succeeded`가 출력되고 바탕화면에 **Audio Tower** 바로가기가 생기면 성공입니다.
-
-- 업데이트 전에는 앱을 닫으세요. 실행 중이면 EXE 복사가 실패합니다.
-- 이전 실행 파일은 설치 폴더 아래 `previous-`로 시작하는 폴더에 보관됩니다.
+- 업데이트 전에는 앱을 닫으세요. 실행 중이면 설치가 중단됩니다.
+- 이전 실행 파일은 설치 폴더의 `previous-…` 폴더에 보관됩니다.
 
 ### 다른 PC에 설치
 
 1. .NET 10 x64 런타임을 설치합니다.
-2. `AudioTower-windows.zip`을 원하는 폴더에 모두 풉니다. `AudioTower.exe`와 `_internal` 폴더는 같은 위치에 있어야 합니다.
-3. 압축을 푼 폴더에서 바탕화면 바로가기를 만듭니다.
+2. `AudioTower-windows.zip`을 한 폴더에 모두 풉니다(`AudioTower.exe`와 `_internal`이 같은 위치).
+3. 그 폴더에서 다음을 실행하면 `%LOCALAPPDATA%\Programs\AudioTower\`에 설치하고 바탕화면 바로가기를 만듭니다.
 
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-shortcut.ps1
@@ -66,81 +59,69 @@ WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
 
 ### macOS (실험 단계)
 
-macOS에서는 녹음실만 개발 중이며, 실제 Mac에서 빌드와 오디오 입출력을 아직 확인하지 않았습니다.
+녹음실만 개발 중이며, 실제 Mac에서 빌드와 오디오 입출력을 아직 확인하지 않았습니다. 마이크 녹음, WAV 재생, 튠, 출력 하나로 듣기를 지원하고, 소리 길·앱별 믹서·Game Bar·Chrome 공유·MR 자동 녹음·동시 출력은 지원하지 않습니다.
 
-- **지원 대상**: 마이크 녹음, WAV 재생, 튠, 단일 출력 모니터링
-- **미지원**: 소리 지도, 앱별 증폭, Game Bar, Chrome 공유, 자동 MR 캡처, 동시 출력
-- **준비물**: [uv](https://docs.astral.sh/uv/), Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)
-  - vocal-tune-engine은 이 저장소와 같은 상위 폴더에 두거나 `VOCAL_TUNE_ROOT`로 위치를 지정합니다.
-  - BlackHole 같은 가상 장치는 따로 설치합니다.
+[uv](https://docs.astral.sh/uv/), Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(이 저장소와 같은 상위 폴더, 또는 `VOCAL_TUNE_ROOT`로 지정)이 필요합니다. BlackHole 같은 가상 장치는 따로 설치합니다.
 
 ```bash
 uv sync
 bash scripts/build-macos.sh
 ```
 
-- **결과물**: `dist/Audio Tower.app`과 `dist/AudioTower-mac.zip`. 개발용 빌드라 Apple 공증은 포함하지 않습니다.
-- **첫 녹음**: 마이크 접근을 허용하세요.
-- **설정 위치**: `~/Library/Application Support/Audio Tower/`
+결과물은 `dist/Audio Tower.app`과 `dist/AudioTower-mac.zip`입니다(Apple 공증 없음). 처음 녹음할 때 마이크 접근을 허용하고, 설정은 `~/Library/Application Support/Audio Tower/`에 저장됩니다.
 
 ## 빠른 시작
 
 튠한 목소리를 Discord 같은 음성 채팅으로 보내는 방법입니다.
 
-1. **Audio Tower**를 엽니다. 시작할 때 마이크 출력과 Chrome 공유는 모두 꺼져 있습니다.
-2. 아래쪽 **마이크** 줄에서 쓸 마이크를 고릅니다.
-3. **가상 마이크**를 고릅니다. 내 목소리를 함께 들으려면 **듣는 장치**도 고릅니다. 그다음 **마이크 켜기**를 누릅니다.
+1. **Audio Tower**를 엽니다. 첫 화면은 **소리 길**이고, 마이크와 Chrome 공유는 꺼져 있습니다.
+2. **내 목소리** 카드에서 마이크를 고릅니다.
+3. **가상 마이크** 카드의 **보내기**를 켭니다. 내 목소리를 함께 들으려면 **듣는 장치** 카드에서 그 장치 줄의 **목소리**를 켭니다.
 4. 음성 채팅 앱의 입력 장치를 **CABLE Output**으로 바꿉니다.
-5. 오른쪽 위 **최종 입력 듣기**를 누르면, 음성 채팅 앱이 받는 소리를 직접 들어 볼 수 있습니다.
+5. 툴바의 **최종 입력 듣기**로 채팅 앱이 받는 소리를 직접 들어 봅니다.
 
-켜진 경로는 지도에서 실선으로 바뀝니다. 처음에는 VER1 스냅이 적용됩니다. 녹음실에서 [여섯 가지 튠 버전](docs/usage.md#튠-버전과-이름의-의미) 중 하나를 고르고, 같은 버튼을 다시 눌러 끌 수 있습니다.
-모두 끄려면 **송출과 듣기 중지**를 누르거나 `Ctrl+Shift+X`를 누릅니다. 다른 단축키는 `F1`로 볼 수 있습니다.
+처음에는 스냅 VER1 튠이 적용됩니다. 다른 [튠 버전](docs/usage.md#튠-버전)은 녹음실이나 튠 카드에서 고릅니다. 모두 끄려면 **모두 중지**나 `Ctrl+Shift+X`를 누르고, 다른 단축키는 `F1`로 봅니다.
 
-화면별 자세한 동작은 [사용 안내](docs/usage.md)에 있습니다.
+화면별 사용법은 [사용 안내](docs/usage.md)에 있습니다.
 
 ## 파일과 데이터
 
-- **녹음**: `바탕화면\Song_Recordings\<날짜>\`에 WAV(16-bit, 모노, 48 kHz 우선)로 저장합니다. 1분에 약 5.8 MB입니다.
-- **MR과 원본**: 같은 폴더의 숨김 폴더에 둡니다. MR은 `.mr\`, 튠하기 전 원본은 `.raw\`에 있습니다.
+- **녹음**: `바탕화면\Song_Recordings\<날짜>\`에 WAV로 저장합니다. 형식과 폴더 구성은 [사용 안내](docs/usage.md#파일)에 있습니다.
 - **설정**: `%LOCALAPPDATA%\SpeakingRecorder\`에 저장합니다. 이전 버전의 녹음 폴더와 설정을 그대로 씁니다.
 - **네트워크**: Audio Tower는 인터넷으로 아무것도 보내지 않습니다. 소리는 사용자가 켠 경로로만 나갑니다.
-- **Windows 설정**: 기본 출력 장치나 앱 음량은 사용자가 지도나 믹서에서 직접 고를 때만 바꿉니다.
-- **OneDrive**: 바탕화면이 OneDrive 폴더라면 녹음도 동기화됩니다. 로컬에만 두려면 녹음실에서 다른 폴더를 고르세요.
+- **Windows 설정**: 기본 출력 장치나 앱 음량은 사용자가 직접 고를 때만 바꿉니다.
 
 ## 알려진 한계
 
-- **지원 OS**: 소리 지도, 앱별 믹서, 녹화 소리, Chrome 공유는 Windows에서만 동작합니다.
-- **Chrome 공유**
-  - Chrome 프로세스 전체 소리가 공유됩니다. 다른 탭, 통화, 알림도 함께 들어갑니다.
-  - MR 녹음과 같은 캡처 엔진을 써서 동시에 켤 수 없습니다.
-- **추가 증폭**
-  - 쓰지 않는 물리 출력 장치가 하나 필요하고, 그 장치는 증폭 중에 음소거됩니다.
-  - 지연이 생깁니다. 독점 모드나 보호된 소리는 증폭되지 않을 수 있습니다.
-- **기본 출력**: Windows는 기본 출력을 늘 장치 하나로만 보내므로, 지도에서 그 선은 끌 수 없습니다.
-- **레벨 표시(dBFS)**: 디지털 신호 크기만 보여 줍니다. 방 안의 소음이나 상대방이 실제로 듣는 음량은 알 수 없습니다.
-- **장치 종류**: Windows가 장치 종류를 잘못 알려 주면 구분이 틀릴 수 있습니다. 예를 들어 Realtek이 단자를 스피커로만 보고하면 이어폰과 스피커를 구분하지 못합니다.
+- 소리 길, 앱별 믹서, 녹화 소리, Chrome 공유, 키 찾기는 Windows에서만 동작합니다.
+- Chrome 공유는 Chrome 프로세스 전체의 소리라 다른 탭, 통화, 알림도 들어갑니다. MR 녹음과 같은 캡처 엔진을 써서 동시에 켤 수 없습니다.
+- 추가 증폭에는 쓰지 않는 물리 출력 장치가 하나 필요하고, 그 장치는 증폭 중에 음소거됩니다. 지연이 생기며, 독점 모드나 보호된 소리는 증폭되지 않을 수 있습니다.
+- Windows는 기본 출력을 늘 장치 하나로 보내므로 그 연결선은 끌 수 없습니다.
+- 레벨(dBFS)은 디지털 신호 크기입니다. 방 안 소음이나 상대방이 실제로 듣는 음량은 알 수 없습니다.
+- 장치 종류는 Windows가 알려 주는 대로 표시합니다. 예를 들어 Realtek이 단자를 스피커로만 보고하면 이어폰과 스피커를 구분하지 못합니다.
 
 ## 개발
 
-- 구조, 모듈 경계, 스레드 규칙: [docs/architecture.md](docs/architecture.md)
-- 화면 디자인 기준: [DESIGN.md](DESIGN.md)
-- 제품 방향: [PRODUCT.md](PRODUCT.md)
+- 코드 구조와 설계 규칙: [docs/architecture.md](docs/architecture.md)
+- 튠 버전 설계와 측정: [docs/tune-roadmap.md](docs/tune-roadmap.md)
+- 화면 디자인: [DESIGN.md](DESIGN.md), 제품 방향: [PRODUCT.md](PRODUCT.md)
 
-의존성은 `pyproject.toml`과 `uv.lock`으로 관리합니다. 패키지를 바꿀 때는 `uv add`나 `uv remove`를 쓰고, 바뀐 `uv.lock`을 함께 커밋합니다.
-
-WSL이나 macOS에서는 다음 명령으로 테스트합니다. Windows 전용 검증은 빌드에 포함되어 있습니다.
+의존성은 `pyproject.toml`과 `uv.lock`으로 관리합니다. 바꿀 때는 `uv add`나 `uv remove`를 쓰고 바뀐 `uv.lock`을 함께 커밋합니다.
 
 ```bash
+# WSL·macOS에서 테스트 (Windows 전용 검증은 build.bat에 포함)
 QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests
+
+# Windows에서 소스로 실행 (build.bat가 만든 환경)
+.venv-win\Scripts\python.exe -m audio_tower
 ```
-
-Windows에서 소스로 바로 실행하려면 `build.bat`이 만든 `.venv-win`을 씁니다: `.venv-win\Scripts\python.exe -m audio_tower`. 코드를 바꾼 뒤에는 위 [설치](#이-pc에서-빌드해-설치) 명령으로 다시 빌드해 설치된 앱을 갱신합니다.
-
-녹음 폴더에 전용 아이콘을 붙이려면 다음을 실행합니다.
 
 ```powershell
+# 녹음 폴더에 전용 아이콘 붙이기
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\install-recordings-icon.ps1 -FolderPath "$([Environment]::GetFolderPath('DesktopDirectory'))\Song_Recordings"
 ```
+
+코드를 바꾼 뒤 설치된 앱을 갱신하려면 `build.bat`를 다시 실행합니다.
 
 ## 상표와 라이선스
 
