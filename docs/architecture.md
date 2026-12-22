@@ -23,7 +23,7 @@ audio_tower/
 │   ├── levels.py      최근 3초 RMS
 │   ├── meter_text.py  레벨 표시 문구, 최종 입력 목표
 │   ├── routes.py      활성 출력·세션 판정, 장치 이름, 듣는 장치 줄 선택
-│   ├── gamebar.py     사용자가 고른 조건에 따른 녹화 예상
+│   ├── screen_capture.py     사용자가 고른 조건에 따른 녹화 예상
 │   ├── scenes.py      장면에 담는 설정(Setup), 번호, 이름 규칙, 저장 형식. 튠은 담지 않음
 │   ├── keyfind.py     키 찾기: 크로마와 장·단조 프로필 상관, 멈춤 규칙, 작업 스레드
 │   ├── chime.py       분석 완료 띠링 합성과 재생
@@ -48,7 +48,7 @@ audio_tower/
     ├── paths.py       소리 길: 카드, 연결선, 소리 요약
     ├── stations.py    Windows 장치 목록
     ├── app_mixer.py   앱별 믹서(Windows 세션 음량, Volume Booster)
-    ├── gamebar.py     녹화 소리
+    ├── screen_capture.py     녹화 소리
     ├── song.py        녹음실(SongView)
     ├── song_takes.py  테이크 목록
     ├── mixer.py       믹스 창(MixerWindow)

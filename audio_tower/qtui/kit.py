@@ -1559,7 +1559,7 @@ class Group(QFrame):
     inset from the left as macOS draws it.
 
         group = Group()
-        row = group.add_row("기본 출력", control=combo, detail="게임과 브라우저의 소리")
+        row = group.add_row("기본 출력", control=combo, detail="음악 앱과 브라우저의 소리")
     """
 
     INSET = 14

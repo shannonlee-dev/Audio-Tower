@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ..core.gamebar import preview
+from ..core.screen_capture import preview
 from ..core.routes import LiveRoutes, live_routes, outputs
 
 
@@ -130,7 +130,7 @@ def blockers(desk, snapshot):
 
 def subject(word: str) -> str:
     """이 or 가 after a word: Hangul by its final consonant, Latin and digits by how Korean
-    reads them (Discord가, Steam이, 3이)."""
+    reads them (Teams가, Zoom이, 3이)."""
     word = word.rstrip(" )")
     if not word:
         return "가"
@@ -144,8 +144,8 @@ def subject(word: str) -> str:
 
 def obj(word: str) -> str:
     """을 or 를 after a word: Hangul by its final consonant, Latin and digits by how Korean
-    reads them (목소리를, Chrome을, Discord를). A Latin word's silent final e is not read
-    (Chrome is 크롬, Game 게임)."""
+    reads them (목소리를, Chrome을, Teams를). A Latin word's silent final e is not read
+    (Chrome is 크롬, Time 타임)."""
     word = word.rstrip(" )")
     if not word:
         return "를"
@@ -180,7 +180,7 @@ def also(word: str) -> str:
 
 
 def listeners_name(receivers) -> str:
-    """The apps that opened the virtual mic, as one name: Discord, Discord 외 1개 앱."""
+    """The apps that opened the virtual mic, as one name: Teams, Teams 외 1개 앱."""
     if not receivers:
         return ""
     return receivers[0] + (f" 외 {len(receivers) - 1}개 앱" if len(receivers) > 1 else "")
@@ -196,8 +196,8 @@ class Part:
     chrome: bool = False
     tone: str = "quiet"  # the detail's: amber when the owner has a setting to check
     # Who listens, as the band's label in both its heights and every state: the app that has
-    # the virtual mic open (Discord), the device that plays (JBL Tour Pro 3), 녹화. title is
-    # the same as a sentence (Discord가 듣는 소리), for a screen reader and the tooltip.
+    # the virtual mic open (Teams), the device that plays (JBL Tour Pro 3), 녹화. title is
+    # the same as a sentence (Teams가 듣는 소리), for a screen reader and the tooltip.
     listener: str = ""
     # main summed up (내 목소리와 앱 3개), said instead when main does not fit its line; ""
     # when main is already as short as it gets.
@@ -206,7 +206,7 @@ class Part:
 
 def brief_list(words, apps=()) -> str:
     """A list summed up for a narrow line: the apps among words counted (내 목소리와 앱 3개),
-    or the first word and how many more (게임 소리 외 4개). "" when it would not be shorter."""
+    or the first word and how many more (앱 소리 외 4개). "" when it would not be shorter."""
     words = list(words)
     if len(words) < 3:
         return ""
@@ -335,7 +335,7 @@ def _also_heard(devices, words) -> str:
     return f"{where}에서는 {what}{'만' if len(words) == 1 else obj(what)} 듣습니다."
 
 
-RECORD_ROWS = ("게임 소리", "팀원 목소리", "내 목소리", "Chrome", "다른 앱과 알림")
+RECORD_ROWS = ("앱 소리", "상대방 목소리", "내 목소리", "Chrome", "다른 앱과 알림")
 # Windows' own capture switches (GameDVR AudioCaptureEnabled, MicrophoneCaptureEnabled), as
 # platforms' saved_settings reads them: 켜짐, 꺼짐 or 미확인. Before they are read, and while
 # the registry cannot say, the prediction follows the page's picks alone.
@@ -359,7 +359,7 @@ def capture_off(saved, mic):
 
 def record_rows(all_audio, mic, voice, chrome, chat, local=False, silent=False,
                 saved=CAPTURE_UNKNOWN):
-    """core.gamebar.preview for the picks on 녹화 소리, held to what Windows itself captures
+    """core.screen_capture.preview for the picks on 녹화 소리, held to what Windows itself captures
     (saved: the two capture switches). With the sound off nothing is recorded; with the
     microphone off nothing reaches the video through it, the virtual mic included. A silent
     pick (녹음할 오디오: 없음) keeps its own reason: it asks for what Windows does anyway."""
@@ -375,7 +375,7 @@ def record_rows(all_audio, mic, voice, chrome, chat, local=False, silent=False,
 
 
 def record_part(rows, audio, mic, off="") -> Part:
-    """What a Game Bar recording will hold, from record_rows (one (tag, reason) per
+    """What a screen recording will hold, from record_rows (one (tag, reason) per
     RECORD_ROWS) for the picks on 녹화 소리 (audio: 녹음할 오디오, mic: 녹화 마이크, as that
     page names them); off: the Windows capture switch that keeps them out (capture_off)."""
     tags = dict(zip(RECORD_ROWS, (tag for tag, _ in rows), strict=True))

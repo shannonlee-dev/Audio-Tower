@@ -62,7 +62,7 @@ class TaskbarBadgeTests(unittest.TestCase):
         from audio_tower.qtui.taskbar import ROLES
 
         cases = {(True, True, True, False): "record",   # recording outranks sending
-                 (False, True, True, False): "virtual",  # Discord hears my voice
+                 (False, True, True, False): "virtual",  # Teams hears my voice
                  (False, False, True, False): "voice",   # I only hear it
                  (False, False, False, True): "listen",  # final listen alone
                  (False, False, False, False): None}     # nothing live: no badge

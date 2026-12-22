@@ -123,7 +123,7 @@ class BoardTests(unittest.TestCase):
         state["Apps"][0]["IsBoosting"] = False
         draw()
         self.assertEqual(b.spot("chrome").note, "")
-        state["Receivers"] = ["Discord"]
+        state["Receivers"] = ["Teams"]
         b.draw("MiniFuse 1", local, False, False, False, 0, 0, 0, True,
                "", None, -100, 0, routes(state, local), local_muted=True)
         self.assertNotIn("lane0", b.active)  # muted in Windows
@@ -131,7 +131,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(b.segment("mic").label, "마이크 꺼짐")
         # Chrome reaches Windows only: the play line cannot be switched.
         self.assertEqual([seg.key for seg in b.running(self.CHROME)], [None])
-        self.assertEqual(b.spot("virtual").note, "Discord가 듣는 중")
+        self.assertEqual(b.spot("virtual").note, "Teams가 듣는 중")
         self.assertEqual(b.spot("virtual").detail, "송출 대기")
         self.assertEqual(b.spot("lane0").detail, "앱 소리, 음소거")  # says why it is dark
 
@@ -542,7 +542,7 @@ class BoardTests(unittest.TestCase):
         for virtual_db, cable_peak, want in ((-22.0, .5, -22.0), (None, .1, -20.0),
                                              (None, 0.0, -100.0), (None, None, None)):
             b.draw("Mic", "USB", True, True, False, .1, 0, cable_peak, True, "", -18,
-                   virtual_db, 0, routes({"Receivers": ["Discord"]}, "USB"))
+                   virtual_db, 0, routes({"Receivers": ["Teams"]}, "USB"))
             spot = b.spots["virtual"]
             self.assertTrue(spot.on)
             if want is None:
@@ -569,7 +569,7 @@ class BoardTests(unittest.TestCase):
             b.resize(width, b.height())
             for available in (True, False, True):
                 b.draw("Mic", "USB", True, True, True, .1, .1, .1, available,
-                       "", -22, -24, 0, routes({"Receivers": ["Discord"]}, "USB"),
+                       "", -22, -24, 0, routes({"Receivers": ["Teams"]}, "USB"),
                        preview=True)
                 self.assertEqual("virtual" in b.active, available)
                 self.assertEqual("receivers" in b.active, available)
@@ -640,7 +640,7 @@ class BoardTests(unittest.TestCase):
     def test_missing_cable_is_said_once_on_its_own_card(self):
         b = self.board
         b.draw("Mic", "USB", True, True, False, .1, 0, .1, False,
-               "", -22, -24, 0, routes({"Receivers": ["Discord"]}, "USB"))
+               "", -22, -24, 0, routes({"Receivers": ["Teams"]}, "USB"))
         spot = b.spot("virtual")
         self.assertTrue(spot.missing)
         # The title keeps the card's name and the status line says it; the ring has nothing
@@ -701,7 +701,7 @@ class BoardTests(unittest.TestCase):
         for width in (1144, 1400, 1760):
             b.resize(width, b.height())
             for opts in states:
-                state = {"Chrome": [dict(Output=jbl, Peak=.3, Muted=False)], "Receivers": ["Discord"]}
+                state = {"Chrome": [dict(Output=jbl, Peak=.3, Muted=False)], "Receivers": ["Teams"]}
                 b.draw("Mic", fuse, True, True, opts["stereo_on"], .2, .3, .1, True, "VER1",
                        -22.0, -24.0, .2, routes(state, fuse), True, devices=devices,
                        default_output=jbl, partner=fuse, voice_target=jbl,
@@ -722,7 +722,7 @@ class BoardTests(unittest.TestCase):
         devices = {"USB": Output("USB", "MiniFuse 1 Start", "라인 출력"),
                    "Buds": Output("Buds", "JBL Tour Pro 3", "이어폰", .2, default=True)}
         b.draw("Mic", "USB", True, False, False, 0, 0, 0, True, "VER1", None, None, 0,
-               routes({"Receivers": ["Discord"]}, "USB"), devices=devices,
+               routes({"Receivers": ["Teams"]}, "USB"), devices=devices,
                default_output="Buds", partner="USB", voice_target="Buds", mirror="Buds",
                apps=(AppSound("msedge", "Edge", True, "Buds"),))
         b._place()
@@ -861,7 +861,7 @@ class BoardTests(unittest.TestCase):
         # Running, the whole way is the line (and crosses nothing).
         devices = {"USB": Output("USB", "MiniFuse 1 Start", "라인 출력"),
                    "Buds": Output("Buds", "JBL Tour Pro 3", "이어폰", .2, default=True)}
-        state = {"Chrome": [dict(Output="Buds", Peak=.3, Muted=False)], "Receivers": ["Discord"]}
+        state = {"Chrome": [dict(Output="Buds", Peak=.3, Muted=False)], "Receivers": ["Teams"]}
         b.draw("Mic", "USB", True, True, True, .2, .3, .1, True, "VER1", -22.0, -24.0, .2,
                routes(state, "USB"), True, devices=devices, default_output="Buds",
                partner="USB", voice_target="Buds", mirror="Buds")
@@ -936,7 +936,7 @@ class OtherAppsTests(unittest.TestCase):
             return b.segment("apps")
 
         line = draw(AppSound("msedge", "Microsoft Edge", True, "Buds"),
-                    AppSound("Discord", "Discord", False, "Buds"))
+                    AppSound("Teams", "Teams", False, "Buds"))
         self.assertEqual((line.src, line.dst, line.color, line.on), ("apps", "windows", CHROME, True))
         self.assertIn("apps", b.active)
         self.assertEqual(b.spot("apps").detail, "재생 중 1")
@@ -947,7 +947,7 @@ class OtherAppsTests(unittest.TestCase):
         # The apps' line lands on 앱 소리 출력, under Chrome's.
         chrome = b.routes[id(b.between("chrome", "windows")[0])]
         self.assertGreater(b.route("apps").points[-1][1], chrome.points[-1][1])
-        line = draw(AppSound("Discord", "Discord", False, "Buds"))
+        line = draw(AppSound("Teams", "Teams", False, "Buds"))
         self.assertFalse(line.on)  # none plays: grey and dashed
         self.assertNotIn("apps", b.active)
         line = draw()
@@ -991,10 +991,10 @@ class OtherAppsTests(unittest.TestCase):
 
         desk = SimpleNamespace(app_names=AppNames(None))
         apps = Console._other_apps(desk, {"Sessions": [
-            session("Discord", "Discord", playing=False), session("chrome", "Chrome"),
-            session("msedge", "msedge"), session("game", "Game", output="CABLE Input (VB-Audio)"),
+            session("Meet", "Meet", playing=False), session("chrome", "Chrome"),
+            session("msedge", "msedge"), session("player", "Player", output="CABLE Input (VB-Audio)"),
             session("spotify", "Spotify", muted=True)]})
-        self.assertEqual([a.key for a in apps], ["msedge", "Discord", "spotify"])
+        self.assertEqual([a.key for a in apps], ["msedge", "Meet", "spotify"])
         self.assertTrue(apps[0].playing)
         self.assertEqual(apps[0].name, "msedge")  # no lookup: the session's own name
         self.assertTrue(apps[-1].muted)
@@ -1046,11 +1046,11 @@ class OtherAppsTests(unittest.TestCase):
         from audio_tower.qtui.console import AppNames
 
         folder = tempfile.mkdtemp()
-        plain, own = os.path.join(folder, "Discord.exe"), os.path.join(folder, "msedge.exe")
+        plain, own = os.path.join(folder, "Teams.exe"), os.path.join(folder, "msedge.exe")
         for path in (plain, own):
             open(path, "wb").close()
         names = AppNames(None)
-        names.found = {"discord": apps.Identity(plain, "Discord"),
+        names.found = {"teams": apps.Identity(plain, "Teams"),
                        "msedge": apps.Identity(own, "Microsoft Edge")}
         logo = QPixmap(32, 32)
         logo.fill(QColor("#0a84ff"))
@@ -1059,12 +1059,12 @@ class OtherAppsTests(unittest.TestCase):
             def icon(self, what):
                 if isinstance(what, QFileInfo) and what.fileName() == "msedge.exe":
                     return QIcon(logo)
-                if isinstance(what, QFileInfo) and what.fileName() == "Discord.exe":
+                if isinstance(what, QFileInfo) and what.fileName() == "Teams.exe":
                     return super().icon(QFileIconProvider.IconType.File)
                 return super().icon(what)
 
         with patch.object(console, "QFileIconProvider", Provider):
-            self.assertIsNone(names.icon("discord"))
+            self.assertIsNone(names.icon("teams"))
             edge = names.icon("msedge")
         self.assertIsNotNone(edge)
         self.assertFalse(edge.isNull())
@@ -1298,10 +1298,10 @@ class PathPageLayoutTests(unittest.TestCase):
         desk.apps_card.set_apps(apps)
         self.assertLessEqual(LIST_TOP + 3 * APP_ROW, board.boxes["apps"].height())
         # Each label is who listens, in one fixed slot; its sentence is the part's tooltip.
-        band.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True,
-                       listener="Discord")
+        band.show_part(0, "Teams가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True,
+                       listener="Teams")
         band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
-                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
+                       "내 목소리, Chrome, Spotify, Teams", "", listener="JBL Tour Pro 3 외 1개")
         self.assertEqual(band.parts[1][0].full(), "JBL Tour Pro 3 외 1개")
         self.assertEqual(band.layouts[1][0].toolTip(), "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리")
         # The sentences start in one place whatever the listeners are called: a long device
@@ -1319,7 +1319,7 @@ class PathPageLayoutTests(unittest.TestCase):
         self.assertEqual(head.toolTip(), long)
         self.assertEqual([part[2].x() for part in band.parts], starts)
         band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
-                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
+                       "내 목소리, Chrome, Spotify, Teams", "", listener="JBL Tour Pro 3 외 1개")
         self.assertIn("JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리", band.words())
         for _ in range(4):
             qt().processEvents()
@@ -1327,7 +1327,7 @@ class PathPageLayoutTests(unittest.TestCase):
         self.assertEqual(main.text(), main.full())  # the sentence has the line's room
         # A list too long for the line is summed up, never cut mid-word; the whole list is
         # its tooltip and accessible name.
-        many = "내 목소리, Chrome, Spotify, Discord, OBS Studio, Steam, Battle.net, Wallpaper Engine"
+        many = "내 목소리, Chrome, Spotify, Teams, OBS Studio, Zoom, Audacity, Windows Media Player"
         band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리", many, "",
                        listener="JBL Tour Pro 3 외 1개", brief="내 목소리와 앱 7개")
         for _ in range(4):
@@ -1335,10 +1335,10 @@ class PathPageLayoutTests(unittest.TestCase):
         self.assertEqual(main.text(), "내 목소리와 앱 7개")
         self.assertEqual((main.toolTip(), main.accessibleName()), (many, many))
         band.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
-                       "내 목소리, Chrome, Spotify, Discord", "", listener="JBL Tour Pro 3 외 1개")
+                       "내 목소리, Chrome, Spotify, Teams", "", listener="JBL Tour Pro 3 외 1개")
         # A state never moves it: an amber detail turns the label yellow, the sizes stay.
         height = board.height()
-        band.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.", tone="amber",
+        band.show_part(2, "녹화에 담길 소리", "앱 소리", "녹화 소리 설정을 확인하세요.", tone="amber",
                        listener="녹화")
         head, _codes, _main, detail = band.parts[2]
         self.assertEqual(head.full(), "녹화")
@@ -1364,10 +1364,10 @@ class PathPageLayoutTests(unittest.TestCase):
         self.assertEqual(band.layouts[2][0].toolTip(), "")
         # Laid out as a page opened tall.
         fresh, tall = self.page(1600, 892)
-        fresh.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True)
+        fresh.summary.show_part(0, "Teams가 듣는 소리", "내 목소리, 튠 스냅", "", voice=True)
         fresh.summary.show_part(1, "JBL Tour Pro 3과 MiniFuse 1 Start가 듣는 소리",
-                                "내 목소리, Chrome, Spotify, Discord", "")
-        fresh.summary.show_part(2, "녹화에 담길 소리", "게임 소리", "녹화 소리 설정을 확인하세요.",
+                                "내 목소리, Chrome, Spotify, Teams", "")
+        fresh.summary.show_part(2, "녹화에 담길 소리", "앱 소리", "녹화 소리 설정을 확인하세요.",
                                 tone="amber")
         for _ in range(4):
             app.processEvents()
@@ -1380,10 +1380,10 @@ class PathPageLayoutTests(unittest.TestCase):
 
     def test_summary_band_and_colour_key_say_what_the_page_draws(self):
         desk, page = self.page(1220, 712)
-        desk.summary.show_part(0, "Discord가 듣는 소리", "내 목소리, 튠 스냅", "Chrome 소리는 보내지 않습니다.",
+        desk.summary.show_part(0, "Teams가 듣는 소리", "내 목소리, 튠 스냅", "Chrome 소리는 보내지 않습니다.",
                                voice=True)
         words = desk.summary.words()
-        self.assertIn("Discord가 듣는 소리", words)
+        self.assertIn("Teams가 듣는 소리", words)
         self.assertIn("내 목소리, 튠 스냅", words)
         head, codes, _main, _detail = desk.summary.parts[0]
         self.assertFalse(codes["V"].isHidden())

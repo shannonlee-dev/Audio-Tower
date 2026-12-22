@@ -26,11 +26,11 @@ class RouteTests(unittest.TestCase):
 
     def test_chrome_playback_exists_without_sharing_and_receivers_are_real(self):
         state = {"Chrome": [{"Output": "MiniFuse", "Peak": .42, "Muted": False}],
-                 "Receivers": ["Discord", "Speaking_Recorder", "AudioTower", "GameBar"]}
+                 "Receivers": ["Teams", "Speaking_Recorder", "AudioTower", "Recorder"]}
         view = routes(state, "MiniFuse")
         self.assertTrue(view.local)
         self.assertEqual(view.peak, .42)
-        self.assertEqual(view.receivers, ("Discord", "GameBar"))
+        self.assertEqual(view.receivers, ("Teams", "Recorder"))
 
     def test_other_device_and_silent_session(self):
         view = routes({"Chrome": [{"Output": "JBL", "Peak": .14, "Muted": False}],
