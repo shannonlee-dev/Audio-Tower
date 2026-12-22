@@ -125,9 +125,27 @@ struct Tap {
     std::atomic<double> start{0.0};
     std::atomic<double> energy{0.0};
     std::atomic<uint64_t> samples{0};
+    std::atomic<uint64_t> counted{0};  // frames delivered, for the start estimate
     std::atomic<uint64_t> written{0}, read{0}, dropped{0};
     std::vector<int16_t> ring;
     Tap() : ring(kRing * 2) {}
+
+    void silence(uint64_t frames) {
+        counted.fetch_add(frames);
+        samples.fetch_add(frames * 2);
+        if (!keep) return;
+        uint64_t w = written.load(), fill = std::min<uint64_t>(frames, kRing);
+        for (uint64_t i = 0; i < fill; i++) {
+            size_t at = (size_t)((w + frames - fill + i) % kRing) * 2;
+            ring[at] = ring[at + 1] = 0;
+        }
+        written.store(w + frames);
+        if (written.load() - read.load() > kRing) {
+            uint64_t lost = written.load() - read.load() - kRing;
+            read.fetch_add(lost);
+            dropped.fetch_add(lost);
+        }
+    }
 
     void push(const AudioBufferList* in, const AudioTimeStamp* when) {
         if (!in || !in->mNumberBuffers) return;
@@ -135,7 +153,15 @@ struct Tap {
         UInt32 perBuffer = first.mNumberChannels ? first.mNumberChannels : 1;
         UInt32 frames = first.mDataByteSize / (sizeof(float) * perBuffer);
         if (!frames) return;
-        if (start.load() == 0.0 && when) start.store(hostSeconds(when->mHostTime));
+        // The timeline is frames / 48000 from when the tap was opened (start). Core Audio
+        // only runs the tap while a tapped process plays, so a block whose stamp is later
+        // than the frames so far account for follows a pause: that pause is put in as
+        // silence first, and frame k stays at start + k / 48000.
+        double stamp = when && (when->mFlags & kAudioTimeStampHostTimeValid)
+            ? hostSeconds(when->mHostTime) : hostSeconds(mach_absolute_time());
+        int64_t gap = (int64_t)std::llround((stamp - start.load()) * kRate) - (int64_t)counted.load();
+        if (gap > 2048) silence((uint64_t)gap);
+        counted.fetch_add(frames);
         const float* left = (const float*)first.mData;
         const float* right = left;
         UInt32 step = perBuffer;
@@ -249,6 +275,7 @@ int openTap(CATapDescription* description, NSString* play, bool keep, char* erro
         AudioObjectSetPropertyData(tap->device, &a, 0, NULL, sizeof(rate), &rate);
     }
     bool playing = play.length > 0;
+    tap->start.store(hostSeconds(mach_absolute_time()));
     status = AudioDeviceCreateIOProcIDWithBlock(
         &tap->proc, tap->device, dispatch_queue_create("audio-tower.tap", DISPATCH_QUEUE_SERIAL),
         ^(const AudioTimeStamp*, const AudioBufferList* in, const AudioTimeStamp* inTime,
@@ -412,12 +439,17 @@ AT_API int at_tap_open(const int32_t* pids, int count, int exclude, int mute, co
     }
 }
 
-// Everything one output device plays (its first stream), for its meter: at_tap_peak only.
-AT_API int at_tap_open_device(const char* uid, char* error, int capacity) {
+// Everything one output device plays (its first stream) but the given pids, for its meter:
+// at_tap_peak and at_tap_energy only. The pids are the apps the mixer replays at another
+// volume: a tap still hears their own, muted, output, and the replay is this process' sound.
+AT_API int at_tap_open_device(const char* uid, const int32_t* pids, int count, char* error, int capacity) {
     @autoreleasepool {
         if (@available(macOS 14.2, *)) {
             CATapDescription* description = [[CATapDescription alloc]
-                initExcludingProcesses:@[] andDeviceUID:[NSString stringWithUTF8String:uid] withStream:0];
+                initExcludingProcesses:processObjects(pids, count)
+                andDeviceUID:[NSString stringWithUTF8String:uid] withStream:0];
+            description.mixdown = YES;  // to stereo; without it the tap of other apps reads silent
+            description.mono = NO;
             description.muteBehavior = CATapUnmuted;
             return openTap(description, nil, false, error, capacity);
         }
@@ -448,8 +480,10 @@ AT_API double at_tap_start_time(int handle) {
 AT_API int at_tap_alive(int handle) {
     Tap* tap = find(handle);
     if (!tap || tap->device == kAudioObjectUnknown) return 0;
-    UInt32 running = 0;
-    return get(tap->device, addr(kAudioDevicePropertyDeviceIsRunning), &running) && running;
+    // The device only runs while a tapped process plays, so "running" would read a quiet
+    // moment as a dead capture: alive is the device still being there.
+    UInt32 alive = 0;
+    return get(tap->device, addr(kAudioDevicePropertyDeviceIsAlive), &alive) && alive;
 }
 
 AT_API uint64_t at_tap_dropped(int handle) {

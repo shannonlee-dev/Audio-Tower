@@ -30,7 +30,8 @@ def lib():
         found.at_set_mute.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
         found.at_tap_open.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.c_int, ctypes.c_int,
                                       ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
-        found.at_tap_open_device.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+        found.at_tap_open_device.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int,
+                                             ctypes.c_char_p, ctypes.c_int]
         found.at_tap_read.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         found.at_tap_start_time.restype = ctypes.c_double
         found.at_tap_dropped.restype = ctypes.c_uint64
@@ -44,9 +45,12 @@ def lib():
 
 def _json(read):
     size = read(None, 0)
-    buffer = ctypes.create_string_buffer(size)
-    read(buffer, size)
-    return json.loads(buffer.value)
+    while True:  # the list can grow between asking its size and reading it
+        buffer = ctypes.create_string_buffer(size + 1024)
+        needed = read(buffer, len(buffer))
+        if needed <= len(buffer):
+            return json.loads(buffer.value)
+        size = needed
 
 
 def devices() -> list[dict]:
@@ -95,9 +99,10 @@ class Tap:
                          play.encode() if play else None)
 
     @classmethod
-    def of_device(cls, uid):
-        """Everything an output device plays, for its meter (peak and energy only)."""
-        return cls._open(lib().at_tap_open_device, uid.encode())
+    def of_device(cls, uid, without=()):
+        """What the output device plays, but the processes in without (pids)."""
+        pids = sorted(without)
+        return cls._open(lib().at_tap_open_device, uid.encode(), (ctypes.c_int32 * len(pids))(*pids), len(pids))
 
     def read(self, max_frames: int = 9600) -> bytes:
         buffer = (ctypes.c_int16 * (max_frames * self.CHANNELS))()
@@ -142,12 +147,25 @@ class Meters:
     def __init__(self):
         self._lock = threading.Lock()
         self._taps = {}  # uid -> [tap or None, last asked, deque of (time, energy, samples), peak]
+        self._without = frozenset()
+
+    def leave_out(self, pids) -> None:
+        """Processes the meters must not hear: the apps the mixer mutes and replays (a tap
+        still hears their own output; what the device plays of them is the replay)."""
+        pids = frozenset(pids)
+        with self._lock:
+            if pids != self._without:
+                self._without = pids
+                for entry in self._taps.values():  # reopened on the next read
+                    if entry[0] is not None:
+                        entry[0].close()
+                self._taps.clear()
 
     def _entry(self, uid):
         entry = self._taps.get(uid)
         if entry is None:
             try:
-                tap = Tap.of_device(uid)
+                tap = Tap.of_device(uid, self._without)
             except OSError:
                 tap = None
             entry = self._taps[uid] = [tap, 0.0, deque(), 0.0]

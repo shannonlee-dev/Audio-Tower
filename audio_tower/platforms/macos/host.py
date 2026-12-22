@@ -139,6 +139,7 @@ class AudioHost:
                 self._errors.pop(key, None)
                 self._taps[key] = (tap, set(app["pids"]), uid)
             self._taps[key][0].set_gain(gain)
+        coreaudio.METERS.leave_out(pid for _tap, pids, _uid in self._taps.values() for pid in pids)
 
     def _state(self):
         devices, default, default_name, found, receivers = self._scan()

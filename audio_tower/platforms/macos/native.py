@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 
 from . import apps, coreaudio
 
@@ -13,8 +12,9 @@ class LoopbackCapture:
     """What every other app plays (the MR in a browser), from a Core Audio process tap of
     everything but this process, so the live monitor never leaks into it. 48 kHz stereo int16;
     frame k is ``start_time + k / RATE`` on time.perf_counter's clock (mach_absolute_time),
-    and stretches in which nothing plays come as silence. Silent throughout until the user
-    allows Audio Tower to record system audio."""
+    and stretches in which nothing plays come as silence once sound returns (Core Audio stops
+    the tap while nothing plays; the native side fills the pause). Silent throughout until the
+    user allows Audio Tower to record system audio."""
 
     RATE = 48000
     CHANNELS = 2
@@ -27,10 +27,7 @@ class LoopbackCapture:
     def _open(self, tap):
         self.stop()
         self._tap = tap
-        deadline = time.monotonic() + 1.0
-        while not tap.start_time() and time.monotonic() < deadline:
-            time.sleep(0.005)  # the first block stamps the capture's start
-        self.start_time = tap.start_time() or time.perf_counter()
+        self.start_time = tap.start_time()
 
     def start(self) -> None:
         self._open(coreaudio.Tap.of_processes([os.getpid()], exclude=True))
