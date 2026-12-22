@@ -3,11 +3,11 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
-from audio_tower.core.gamebar import preview
+from audio_tower.core.screen_capture import preview
 
 
-class GameBarTests(unittest.TestCase):
-    def test_game_does_not_import_live_voice_without_game_bar_mic(self):
+class ScreenCaptureTests(unittest.TestCase):
+    def test_capture_excludes_live_voice_without_recording_mic(self):
         rows = preview(False, "off", True, True, "unknown")
         self.assertEqual([s for s, _ in rows], ["포함", "확인 필요", "제외", "제외", "제외"])
 
@@ -102,13 +102,13 @@ def _desk(calls, live=True):
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
-class QtGameBarPage(QtPage):
+class QtScreenCapturePage(QtPage):
     def test_selected_virtual_output_is_not_a_live_send(self):
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
 
         desk = _desk([])
         desk.app.monitor.open_outputs = ()
-        bar = GameBar(desk)
+        bar = ScreenCapture(desk)
         self.addCleanup(bar.frame.deleteLater)
         bar.mic.current(1)
         bar.update()
@@ -131,10 +131,10 @@ class QtGameBarPage(QtPage):
 
     def test_page_predicts_and_switches_the_voice(self):
         from audio_tower.platforms.windows.console import saved_settings
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
 
         calls = []
-        bar = GameBar(_desk(calls))
+        bar = ScreenCapture(_desk(calls))
         bar.mic.current(1)
         bar.update()
         # The send is a switch showing what runs: my voice goes to the virtual mic.
@@ -153,8 +153,8 @@ class QtGameBarPage(QtPage):
             self.assertEqual(state.kind, kind)
             self.assertEqual(lead.on, on)
             self.assertEqual(lead.accessibleDescription(), state.text())
-        game, other = bar.marks[0].grab().toImage(), bar.marks[4].grab().toImage()
-        self.assertNotEqual(game.pixelColor(3, 12), other.pixelColor(3, 12))  # tinted, grey
+        source, other = bar.marks[0].grab().toImage(), bar.marks[4].grab().toImage()
+        self.assertNotEqual(source.pixelColor(3, 12), other.pixelColor(3, 12))  # tinted, grey
         bar.saved.configure(text="Windows 설정")
         self.assertEqual(bar.saved.text(), "Windows 설정")
         bar.voice.click()
@@ -168,13 +168,13 @@ class QtGameBarPage(QtPage):
         bar.frame.deleteLater()
 
     def test_guide_note_is_quiet_unless_the_pick_needs_a_check(self):
-        """The note under the Game Bar guide is on the notes' severity scale: the default
+        """The note under the screen capture guide is on the notes' severity scale: the default
         test-recording advice and the silent note are guidance (quiet); the virtual mic pick
         and a mic held by Audio Tower are checks (amber)."""
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
 
         desk = _desk([])
-        bar = GameBar(desk)
+        bar = ScreenCapture(desk)
         self.addCleanup(bar.frame.deleteLater)
         bar.mic.current(0)  # 녹화 마이크: 꺼짐
         bar.update()
@@ -201,11 +201,11 @@ class QtGameBarPage(QtPage):
         """With Windows' sound capture off every row is left out for that reason and the
         guide note turns yellow with the button that opens the setting; with the mic off
         only the mic row is. The button coming and going moves nothing."""
-        from audio_tower.qtui.gamebar import AUDIO_NOTE, MIC_NOTE, GameBar
+        from audio_tower.qtui.screen_capture import AUDIO_NOTE, MIC_NOTE, ScreenCapture
         from audio_tower.ui.routing import CAPTURE_AUDIO_OFF, CAPTURE_MIC_OFF
 
         desk = _desk([])
-        bar = GameBar(desk)
+        bar = ScreenCapture(desk)
         self.addCleanup(bar.frame.deleteLater)
         bar.frame.resize(1280, 2000)
         bar.frame.show()
@@ -245,11 +245,11 @@ class QtGameBarPage(QtPage):
     def test_saved_reading_keeps_its_room_before_the_next_relayout(self):
         """The page shows before the registry is read: a reading set then, and painted (or
         grabbed) before Qt's next relayout, must not be squeezed to its empty width."""
-        from audio_tower.qtui.gamebar import SAVED_VALUES, GameBar, saved_text
+        from audio_tower.qtui.screen_capture import SAVED_VALUES, ScreenCapture, saved_text
 
         page = QFrame()
         page.resize(1840, 880)
-        bar = GameBar(_desk([]))
+        bar = ScreenCapture(_desk([]))
         bar.frame.setParent(page)
         bar.frame.resize(1840, 880)
         self.addCleanup(page.deleteLater)
@@ -280,12 +280,12 @@ class QtGameBarPage(QtPage):
         self.assertEqual(map_causes(desk, snapshot, False)[0][1], ENGINE_HINT)
 
     def test_disabled_send_switches_say_what_blocks_them(self):
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
         from audio_tower.ui.routing import BUSY, NO_CABLE, NO_ENGINE
 
         desk = _desk([], live=False)
         desk.app.monitor.open_outputs = ()
-        bar = GameBar(desk)
+        bar = ScreenCapture(desk)
         self.addCleanup(bar.frame.deleteLater)
         bar.update()
         self.assertTrue(bar.voice.isEnabled())
@@ -324,9 +324,9 @@ class QtGameBarPage(QtPage):
 
     def test_page_reads_in_one_centred_column(self):
         from audio_tower.qtui.app_mixer import MARGIN, READING
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
 
-        bar = GameBar(_desk([]))
+        bar = ScreenCapture(_desk([]))
         self.addCleanup(bar.frame.deleteLater)
         bar.frame.show()
         bar.update()
@@ -348,10 +348,10 @@ class QtGameBarPage(QtPage):
     def test_state_changes_never_move_or_resize_anything(self):
         """Picks, sends and a missing VB-CABLE change words and tints only: every group,
         row and control keeps its place and size."""
-        from audio_tower.qtui.gamebar import GameBar
+        from audio_tower.qtui.screen_capture import ScreenCapture
 
         desk = _desk([])
-        bar = GameBar(desk)
+        bar = ScreenCapture(desk)
         self.addCleanup(bar.frame.deleteLater)
         bar.frame.resize(1280, 2000)
         bar.frame.show()
@@ -557,7 +557,7 @@ class QtAppMixerPage(QtPage):
             AppMixer,
         )
 
-        session = {"Key": "game", "Name": "Game", "Output": "헤드폰", "Percent": 40,
+        session = {"Key": "player", "Name": "Player", "Output": "헤드폰", "Percent": 40,
                    "Muted": False, "Playing": True}
         host = SimpleNamespace(controls=Controls(), mixer=True, state={
             "Output": {"Name": "헤드폰"}, "Sink": {"Name": "스피커"}, "Apps": [],
@@ -565,7 +565,7 @@ class QtAppMixerPage(QtPage):
         mixer = AppMixer(None, host)
         self.addCleanup(mixer.frame.deleteLater)
         mixer.update()
-        row = mixer.rows["game"]
+        row = mixer.rows["player"]
         self.assertFalse(row["boost"].isEnabled())
         self.assertEqual(row["boost_text"].property("tone"), "faint")
         self.assertEqual(row["boost"].toolTip(), BOOST_OFF)
@@ -590,7 +590,7 @@ class QtAppMixerPage(QtPage):
         mixer.update()
         self.assertEqual(row["out"].full(), "JBL Tour Pro 3 (헤드폰)")
         self.assertEqual(mixer.route.full(), "MiniFuse 1 (헤드폰)")
-        host.state["Apps"] = [{"Key": "game", "IsBoosting": False}]
+        host.state["Apps"] = [{"Key": "player", "IsBoosting": False}]
         mixer.update()
         self.assertTrue(row["boost"].isEnabled())
         self.assertFalse(row["boost"].isHidden())
@@ -610,7 +610,7 @@ class QtAppMixerPage(QtPage):
 
         host = SimpleNamespace(controls=Controls(), mixer=True, state={
             "Output": {"Name": "헤드폰"}, "Sink": None, "Apps": [],
-            "Sessions": [session(1, "League of Legends (TM) Client " * 6), session(2)]})
+            "Sessions": [session(1, "Windows Media Player Legacy " * 6), session(2)]})
         mixer = AppMixer(None, host)
         self.addCleanup(mixer.frame.deleteLater)
         mixer.frame.resize(1400, 900)

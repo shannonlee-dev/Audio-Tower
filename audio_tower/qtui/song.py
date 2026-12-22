@@ -79,7 +79,6 @@ from ..ui.routing import (
 from . import theme
 from .app_mixer import Elided
 from .kit import (
-    key_text,
     DISABLED_TRACK,
     RING_STROKES,
     VOICE_TRACK,
@@ -96,6 +95,7 @@ from .kit import (
     Var,
     focus_ring,
     key_focus,
+    key_text,
     peak_fraction,
     pill,
     separator,

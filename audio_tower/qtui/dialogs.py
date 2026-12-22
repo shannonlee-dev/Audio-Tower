@@ -96,7 +96,7 @@ class Sheet(QDialog):
 
     def __init__(self, parent, title, message, kind, detail="", rows=(), guides=(), about=()):
         """guides: (situation, what to check, the view it opens, action) rows that answer a
-        moment ("Discord가 내 목소리를 못 들어요"): a click closes the sheet and runs the
+        moment ("통화 상대가 제 목소리를 못 들어요"): a click closes the sheet and runs the
         action (chosen). about: (word, meaning) rows under them. With guides the sheet has
         two columns: the guides and about at the left, rows (the keys) at the right."""
         host = _host(parent)

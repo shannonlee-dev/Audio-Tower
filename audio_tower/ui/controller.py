@@ -38,14 +38,14 @@ HELP_TITLE = "도움말과 단축키"
 # or line by its name on screen) and the view a click opens (Console.show_<view>).
 # The last part names what the row's words point at (Console.land): it is marked there.
 HELP_GUIDES = [
-    ("Discord가 내 목소리를 못 들어요",
+    ("통화 상대가 제 목소리를 못 들어요",
      "가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
-     "Discord 입력은 CABLE Output이어야 합니다.", "소리 길", "map", "virtual"),
+     "통화 앱의 입력 장치를 CABLE Output으로 설정하세요.", "소리 길", "map", "virtual"),
     ("이어폰에서 내 목소리가 안 들려요",
      "듣는 장치 카드에서 그 장치 줄의 목소리를 켜세요. 줄이 없으면 장치 추가로 고르세요.",
      "소리 길", "map", "outputs"),
-    ("녹화에 팀원 목소리가 안 담겨요",
-     "팀원 목소리 출처를 통화하는 방식대로 고르고, 영상에 들어갈 소리의 팀원 목소리 줄을 보세요.",
+    ("녹화에 상대방 목소리가 안 담겨요",
+     "상대방 목소리 출처를 통화하는 방식대로 고르고, 영상에 들어갈 소리의 상대방 목소리 줄을 보세요.",
      "녹화 소리", "video", "team"),
     ("반주 키를 모르겠어요",
      "분석 시작을 누르고 Chrome에서 반주를 재생하세요. 띠링 소리가 나면 녹음실 비트 키에 넣기를 누르세요.",
@@ -116,7 +116,7 @@ class RecorderApp:
         self.dual = False
         self.monitor = None
         # Whether the 튠 엔진 (ta_tune.dll) loaded: the one state every screen's 튠 엔진 message
-        # reads (the studio's tune note, the map's hint, the dock and the game bar).
+        # reads (the studio's tune note, the map's hint, the dock and the recording preview).
         self.autotune_ready = mode is SONG and tune.available()
         # The DLL's monitor and MR capture need the real sound card, not a test double.
         self.native_audio = (services is not None and self.autotune_ready

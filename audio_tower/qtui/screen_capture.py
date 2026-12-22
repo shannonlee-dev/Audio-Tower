@@ -1,5 +1,5 @@
-"""녹화 소리: Xbox Game Bar setup and the sound a recording should carry, as a Settings-style
-page of grouped lists. Never simulate Game Bar keystrokes."""
+"""녹화 소리: Windows capture setup and the sound a recording should carry, as a Settings-style
+page of grouped lists. Never simulate screen capture keystrokes."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ SAVED_VALUES = ("켜짐", "꺼짐", "미확인")
 SEND_NOTE = "두 스위치는 음성 채팅에도 즉시 반영됩니다.\nChrome 안의 통화와 알림도 함께 전달됩니다."
 # The five predicted sources: title, what names it (a code shared with the 소리 길 cards, or a
 # glyph where the sound has no code), and its role colour.
-SOURCES = (("게임 소리", "game", theme.CHROME), ("팀원 목소리", "team", theme.CHROME),
+SOURCES = (("앱 소리", "window", theme.CHROME), ("상대방 목소리", "team", theme.CHROME),
            ("내 목소리", "V", theme.VOICE), ("Chrome", "C", theme.CHROME),
            ("다른 앱과 알림", "bell", theme.CHROME))
 SHORTCUTS = ((("Win", "G"), "설정 확인"), (("Win", "Alt", "R"), "녹화 시작과 종료"),
@@ -114,12 +114,12 @@ def send_note(voice, chrome):
     return {"text": text, "tone": cause_tone(reason)}
 
 
-class GameBar:
+class ScreenCapture:
     def __init__(self, desk):
         self.desk = desk
         self.frame, self.scroller, column = settings_page(PAGE_STYLE)
 
-        # 녹화 조건: the three popups change nothing in Game Bar or Windows; they only feed the
+        # 녹화 조건: the three popups change nothing in Windows; they only feed the
         # prediction below (and its guide line), so the footnote says that.
         section(column, "녹화 조건", first=True)
         group = Group()
@@ -137,13 +137,13 @@ class GameBar:
             box.row = row  # where F1's guide marks it (Console.land)
             return box
 
-        self.mode = choice("녹음할 오디오", ("게임", "모두 (다른 앱과 시스템 포함)", "없음 (무음 영상)"))
+        self.mode = choice("녹음할 오디오", ("선택한 앱만", "모두 (다른 앱과 시스템 포함)", "없음 (무음 영상)"))
         self.mic = choice("녹화 마이크", ("꺼짐", "가상 마이크 (CABLE Output)", "실제 마이크 (원본)"))
-        self.chat = choice("팀원 목소리 출처",
-                           ("잘 모름", "게임 소리에 섞여 있음", "별도 통화 앱", "공유하는 Chrome 탭"))
+        self.chat = choice("상대방 목소리 출처",
+                           ("잘 모름", "앱 소리에 섞여 있음", "별도 통화 앱", "공유하는 Chrome 탭"))
         column.addWidget(group)
         column.addSpacing(8)
-        column.addWidget(footnote("Xbox Game Bar 녹화를 준비합니다. Game Bar에서 고른 것과 같게 "
+        column.addWidget(footnote("Win+G로 연 녹화 설정과 위 조건을 같게 "
                                   "맞추면 아래에 녹화될 소리를 보여 줍니다."))
 
         # 영상에 들어갈 소리: the predicted soundtrack, one source per row. Every row keeps
@@ -172,11 +172,11 @@ class GameBar:
             self.rows.append((state, reason))
         column.addWidget(group)
         column.addSpacing(8)
-        # What to set in Game Bar: the two settings as separate labels, then what to check.
+        # What to set in screen capture: the two settings as separate labels, then what to check.
         guide = QHBoxLayout()
         guide.setContentsMargins(INSET, 0, INSET, 0)
         guide.setSpacing(6)
-        guide.addWidget(Text("Game Bar에서 확인", tone="quiet", size=12))
+        guide.addWidget(Text("Win+G에서 확인", tone="quiet", size=12))
         self.guide_audio = Text("", size=12, weight="semibold")
         guide.addWidget(self.guide_audio)
         guide.addWidget(Text("/", tone="quiet", size=12))
@@ -209,7 +209,7 @@ class GameBar:
         section(column, "Windows 캡처")
         group = Group()
         _row, line = group_line(group)
-        line.addWidget(Text("Game Bar가 담는 소리와 마이크"), 1)
+        line.addWidget(Text("녹화 소리와 마이크"), 1)
         # Filled from the registry when the page opens and every 3 s after. It keeps the room
         # of its longest reading, so a changed value never moves the button beside it.
         self.saved = Text("", tone="quiet", tabular=True)
@@ -264,8 +264,8 @@ class GameBar:
         notes.addWidget(self.cable_help, 0, Qt.AlignmentFlag.AlignTop)
         column.addLayout(notes)
 
-        # 게임으로 돌아가서: the Game Bar shortcuts as keycaps.
-        section(column, "게임으로 돌아가서")
+        # 녹화 단축키: the screen capture shortcuts as keycaps.
+        section(column, "녹화 단축키")
         group = Group()
         for keys, what in SHORTCUTS:
             _row, line = group_line(group)
@@ -277,8 +277,8 @@ class GameBar:
         self.flash = Marks(self.frame)
 
     def land(self, keyed=False):
-        """F1's 녹화에 팀원 목소리가 안 담겨요 opened this page: 팀원 목소리 출처 and the 팀원
-        목소리 row it decides are marked in apps blue (팀원 목소리's colour on this page), so
+        """F1's 녹화에 상대방 목소리가 안 담겨요 opened this page: 상대방 목소리 출처 and the 상대방
+        목소리 row it decides are marked in apps blue (상대방 목소리's colour on this page), so
         the eye lands on them; chosen from the keyboard, the popup takes the keyboard."""
         team = self.source_rows[1]
         self.scroller.ensureWidgetVisible(team, 0, 24)
@@ -292,7 +292,7 @@ class GameBar:
         paint_tag(label, TAG_OF.get(text, "check"), text, role)
 
     def show_saved(self, audio, mic):
-        """What Windows stored for Game Bar audio and microphone capture; the prediction
+        """What Windows stored for screen capture audio and microphone capture; the prediction
         holds to it from the next update."""
         self.captured = (audio, mic)
         self.saved.configure(text=saved_text(audio, mic))
@@ -301,7 +301,7 @@ class GameBar:
         try:
             self.desk.services.open_settings("gaming-gamedvr")
         except (OSError, AttributeError):
-            self.desk.app.show_warning("캡처 설정", "Windows 설정 → 게임 → 캡처를 직접 여세요.")
+            self.desk.app.show_warning("캡처 설정", "Windows 설정에서 ‘캡처’를 검색해 여세요.")
 
     def toggle_voice(self):
         app, v = self.desk.app, self.desk.view
@@ -384,7 +384,7 @@ class GameBar:
             elif not (voice or chrome):
                 note = "현재 가상 마이크로 보내는 소리가 없습니다."
             else:
-                note = "Game Bar 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다."
+                note = "녹화 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다."
         elif mic == "raw" and app.monitor_on and app.monitor.using_native:
             note, tone = "마이크를 Audio Tower가 독점 중이면 원본 녹음이 안 될 수 있습니다.", "amber"
         self.guide_audio.configure(text=audio)

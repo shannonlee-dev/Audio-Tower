@@ -25,7 +25,7 @@ VOICE = ("off", "local", "cable", "both")
 # 녹화 소리's picks, as keys in the order its popups list them.
 RECORD_AUDIO = ("game", "all", "none")      # 녹음할 오디오
 RECORD_MIC = ("off", "cable", "raw")        # 녹화 마이크
-RECORD_CHAT = ("unknown", "same", "separate", "browser")  # 팀원 목소리 출처
+RECORD_CHAT = ("unknown", "same", "separate", "browser")  # 상대방 목소리 출처
 RECORD_DEFAULT = (RECORD_AUDIO[0], RECORD_MIC[0], RECORD_CHAT[0])
 
 
@@ -38,7 +38,7 @@ class Setup:
     local: str = ""        # the device my voice is heard on (듣는 장치's first row)
     mirror: str = ""       # 동시 듣기: one more device my voice is heard on, "" for none
     share: bool = False    # Chrome 공유 to the virtual mic
-    record: tuple = RECORD_DEFAULT  # 녹화 소리: (녹음할 오디오, 녹화 마이크, 팀원 목소리 출처)
+    record: tuple = RECORD_DEFAULT  # 녹화 소리: (녹음할 오디오, 녹화 마이크, 상대방 목소리 출처)
     # 앱 소리 출력: the Windows default output by its Windows name. "" (a scene saved before
     # it was kept, or with no list read) leaves the default output as it is.
     app_output: str = ""
