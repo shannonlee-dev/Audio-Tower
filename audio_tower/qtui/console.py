@@ -3,6 +3,7 @@ their connectors, the summary band, the Windows device list) and the other pages
 
 from __future__ import annotations
 
+from ..words import say
 import os
 import queue
 import threading
@@ -145,13 +146,13 @@ from .theme import (
     polish,
 )
 
-CABLE_SITE = "https://vb-audio.com/Cable/"
+CABLE_SITE = say("https://vb-audio.com/Cable/")
 # VB-CABLE installed while the app runs (Console.find_cable).
-CABLE_FOUND = "VB-CABLE을 찾았습니다. 바로 쓸 수 있습니다."
-CABLE_RESTART = "Windows를 다시 시작하면 쓸 수 있습니다."
+CABLE_FOUND = say("VB-CABLE을 찾았습니다. 바로 쓸 수 있습니다.")
+CABLE_RESTART = say("Windows를 다시 시작하면 쓸 수 있습니다.")
 # The 가상 마이크 card's status line without VB-CABLE: the state, then the way out (NO_CABLE's,
 # short enough for the card's one line; the whole sentence is its tooltip).
-CABLE_MISSING = f"{NO_CABLE_STATE}. 설치하면 앱이 알아서 찾습니다."
+CABLE_MISSING = say(f"{NO_CABLE_STATE}. 설치하면 앱이 알아서 찾습니다.")
 RECORD_KEYS = (RECORD_AUDIO, RECORD_MIC, RECORD_CHAT)  # 녹화 소리's popups, in order
 # The five views: (key, sidebar and toolbar title, the method that shows it); Ctrl+1..5 in
 # this order.
@@ -297,7 +298,7 @@ def volume_text(row) -> str:
 
 def volume_button(action) -> QWidget:
     """음량 for an output card: as wide as its widest reading, so the card never shifts."""
-    button = link("음량 100%", action, "Windows 음량과 음소거를 바꿉니다")
+    button = link("음량 100%", action, say("Windows 음량과 음소거를 바꿉니다"))
     button.setMinimumWidth(button.sizeHint().width())
     button.setText("음량")
     return button
@@ -733,7 +734,7 @@ class Console:
         card = self.windows_card = PathCard("앱 소리 출력", Mark("speaker"))
         self.output_titles = {}  # endpoint name -> Windows' own device name, for the popups
         self.default_output = Combo()
-        self.default_output.setAccessibleName("앱 소리 출력 장치 (Windows 기본 출력)")
+        self.default_output.setAccessibleName(say("앱 소리 출력 장치 (Windows 기본 출력)"))
         self.default_output.setToolTip("게임, 브라우저, 알림 등 다른 앱의 소리가 나가는 곳 (내 목소리는 아님)")
         self.default_output.set_display(self.device_name)
         self.default_output.bind("<<ComboboxSelected>>", lambda _: self.make_default())
@@ -787,11 +788,11 @@ class Console:
                                              "가상 마이크 레벨", verb="보내기")
         self.listeners = Elided(size=13)
         card.row.addWidget(self.listeners, 1)
-        self.listeners_button = link("듣는 앱", self.show_receivers, "CABLE Output 입력을 연 앱")
+        self.listeners_button = link("듣는 앱", self.show_receivers, say("CABLE Output 입력을 연 앱"))
         card.row.addWidget(self.listeners_button)
         self.target_note = card.add_side(note(2))
         self.target_note.setMinimumWidth(96)
-        self.cable_help = card.add_side(fix("VB-CABLE 설치 안내", self.cable_guide))
+        self.cable_help = card.add_side(fix(say("VB-CABLE 설치 안내"), self.cable_guide))
         board.put("virtual", card, (self.listeners,))
 
     def _devices(self):
@@ -800,7 +801,7 @@ class Console:
         box.setSpacing(0)
         heading = QHBoxLayout()
         heading.setSpacing(8)
-        heading.addWidget(label("Windows 장치", kind="title"))
+        heading.addWidget(label(say("Windows 장치"), kind="title"))
         heading.addStretch(1)
         self.refresh = pill("새로고침", self.rescan)
         self.refresh.setToolTip("장치 목록을 다시 읽습니다 (F5)")
@@ -808,7 +809,7 @@ class Console:
         keep.setRetainSizeWhenHidden(True)  # while a card offers it, nothing moves
         self.refresh.setSizePolicy(keep)
         heading.addWidget(self.refresh)
-        self.sound_settings = pill("Windows 소리 설정 열기", self.settings)
+        self.sound_settings = pill(say("Windows 소리 설정 열기"), self.settings)
         heading.addWidget(self.sound_settings)
         box.addLayout(heading)
         box.addSpacing(10)
@@ -821,11 +822,11 @@ class Console:
         self.devices_note.hide()
         box.addWidget(self.devices_note)
         self.stations = Stations(self.device_dialog)
-        self.stations.setAccessibleName("Windows 장치 목록")
+        self.stations.setAccessibleName(say("Windows 장치 목록"))
         box.addWidget(self.stations)
         box.addSpacing(8)
         # Said only while there are devices to press.
-        self.device_hint = label("장치를 누르면 Windows 음량과 음소거를 바꿉니다.", tone="quiet", kind="small")
+        self.device_hint = label(say("장치를 누르면 Windows 음량과 음소거를 바꿉니다."), tone="quiet", kind="small")
         box.addWidget(self.device_hint)
         return box
 
@@ -1112,7 +1113,7 @@ class Console:
         it waits for; read and still not there, a restart of Windows (the driver is not
         running until then)."""
         if self.cable_wait:
-            return f"{self.cable_wait} VB-CABLE을 불러옵니다."
+            return say(f"{self.cable_wait} VB-CABLE을 불러옵니다.")
         if self.cable_tried is not None:
             return CABLE_RESTART
         return CABLE_MISSING
@@ -1121,9 +1122,9 @@ class Console:
         """The warning line's sentence for VB-CABLE: NO_CABLE, or once Windows lists a new
         cable, that it is installed and what comes next (cable_line)."""
         if self.cable_wait:
-            return f"VB-CABLE이 설치되었습니다. {self.cable_wait} 불러옵니다."
+            return say(f"VB-CABLE이 설치되었습니다. {self.cable_wait} 불러옵니다.")
         if self.cable_tried is not None:
-            return f"VB-CABLE이 설치되었습니다. {CABLE_RESTART}"
+            return say(f"VB-CABLE이 설치되었습니다. {CABLE_RESTART}")
         return NO_CABLE
 
     def cable_found(self):
@@ -1143,7 +1144,7 @@ class Console:
         names = self.paths.receivers
         text = "조회할 수 없습니다." if names is None else (
             "\n".join(names) or "감지된 앱이 없습니다.")
-        messagebox.showinfo("CABLE Output 입력을 연 앱",
+        messagebox.showinfo(say("CABLE Output 입력을 연 앱"),
                             text + "\n\n입력을 열어 둔 상태입니다. 실제 녹화나 상대방 수신 여부는 해당 앱에서 확인하세요.",
                             parent=self.root)
 
@@ -1289,9 +1290,9 @@ class Console:
             self.refresh_at = 0  # re-read the roles now
         else:
             self.app.show_warning(
-                "Windows 출력은 끌 수 없습니다",
-                "아무 장치에도 소리를 보내지 않는 설정은 Windows에서 지원하지 않습니다.\n"
-                f"{device_title(row)}을(를) 기본 출력으로 유지합니다. 다른 장치의 선을 누르면 그쪽으로 옮깁니다.")
+                say("Windows 출력은 끌 수 없습니다"),
+                say("아무 장치에도 소리를 보내지 않는 설정은 Windows에서 지원하지 않습니다.\n"
+                f"{device_title(row)}을(를) 기본 출력으로 유지합니다. 다른 장치의 선을 누르면 그쪽으로 옮깁니다."))
 
     def set_mute(self, row, muted):
         try:
@@ -1360,9 +1361,9 @@ class Console:
                 self.app.show_warning("증폭에 사용 중", "앱별 믹서에서 증폭을 끈 뒤 변경하세요.")
                 return
         if row.percent is None:
-            self.app.show_warning("장치 음량", "이 장치는 Windows 소리 설정에서 확인하세요.")
+            self.app.show_warning("장치 음량", say("이 장치는 Windows 소리 설정에서 확인하세요."))
             return
-        sheet = Sheet(self.root, "Windows 장치 음량", row.name,
+        sheet = Sheet(self.root, say("Windows 장치 음량"), row.name,
                       "바로 적용되며 이 장치를 쓰는 다른 앱에도 적용됩니다.")
         original = row.percent, row.muted
         state = {"volume": row.percent, "muted": row.muted, "closed": False}
@@ -1409,13 +1410,13 @@ class Console:
 
     def cable_guide(self):
         """Where a missing virtual mic comes from: VB-CABLE, installed outside the app."""
-        sheet = Sheet(self.root, "VB-CABLE 설치 안내", "가상 마이크에는 VB-CABLE이 필요합니다",
+        sheet = Sheet(self.root, say("VB-CABLE 설치 안내"), say("가상 마이크에는 VB-CABLE이 필요합니다"),
                       # A device's name never breaks across lines (no-break spaces).
-                      "VB-Audio 사이트에서 설치하세요. Windows에 CABLE\u00a0Input과 CABLE\u00a0Output이 "
+                      say("VB-Audio 사이트에서 설치하세요. Windows에 CABLE\u00a0Input과 CABLE\u00a0Output이 "
                       "나타나면 앱이 알아서 찾습니다. 설치 프로그램이 Windows를 다시 시작하라고 하면 "
                       "따르세요.\n"
                       "이미 설치했다면 Windows 소리 설정에서 CABLE\u00a0Input과 CABLE\u00a0Output이 "
-                      "켜져 있는지 확인하세요.")
+                      "켜져 있는지 확인하세요."))
 
         def site():
             sheet.accept()
@@ -1425,8 +1426,8 @@ class Console:
             sheet.accept()
             self.settings()
 
-        sheet.buttons(("닫기", sheet.reject, False), ("Windows 소리 설정", sound, False),
-                      ("VB-CABLE 사이트 열기", site, True))
+        sheet.buttons(("닫기", sheet.reject, False), (say("Windows 소리 설정"), sound, False),
+                      (say("VB-CABLE 사이트 열기"), site, True))
         sheet.open() if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else sheet.exec()
         return sheet
 
@@ -1434,7 +1435,7 @@ class Console:
         try:
             self.services.open_settings("sound")
         except OSError as exc:
-            self.app.show_warning("Windows 소리 설정", *explain(exc, "Windows 설정 → 시스템 → 소리를 직접 여세요."))
+            self.app.show_warning(say("Windows 소리 설정"), *explain(exc, say("Windows 설정 → 시스템 → 소리를 직접 여세요.")))
 
     # --- 장면 ---------------------------------------------------------------------------------
     def open_scene_menu(self):
@@ -2116,7 +2117,7 @@ class Console:
             if str(exc) != self.fault:
                 self.fault = str(exc)
                 explain(exc, "")
-            self._status("Windows 장치를 읽지 못했습니다. 연결을 확인하세요", "red")
+            self._status(say("Windows 장치를 읽지 못했습니다. 연결을 확인하세요"), "red")
         finally:
             if not self.closed:
                 self.tick_id = self.root.after(120, self.tick)
@@ -2302,7 +2303,7 @@ class Console:
             # An app already holds the virtual mic: no instruction left, only what is so.
             who = listeners_name(self.paths.receivers)
             hint = (f"{who}{subject(who)} 가상 마이크를 듣고 있습니다." if who
-                    else "받는 앱의 입력을 CABLE Output으로 고르세요.") + (
+                    else say("받는 앱의 입력을 CABLE Output으로 고르세요.")) + (
                 " 지금 기본 통신 마이크입니다." if cable and cable.comms else "")
         else:
             hint = GUIDE
@@ -2362,7 +2363,7 @@ class Console:
         if self.paths.direct:
             explain = "Chrome이 가상 마이크로 직접 재생 중입니다. 공유를 꺼도 소리가 들어갈 수 있습니다."
         if opened.preview:
-            explain = "CABLE Output을 그대로 듣는 중입니다. Chrome 원래 소리도 함께 들릴 수 있습니다."
+            explain = say("CABLE Output을 그대로 듣는 중입니다. Chrome 원래 소리도 함께 들릴 수 있습니다.")
         self.explain.configure(text=explain, tip=ENGINE_DETAIL if explain == ENGINE_HINT else "")
         # The page's one warning line, the only warning-coloured words on it: yellow for
         # clipping, an error or a device to check or connect; secondary for guidance. The
@@ -2761,7 +2762,7 @@ def map_causes(desk, snapshot, sent):
     if not app.devices:
         causes.append(("mic", NO_MIC, "amber"))
     if snapshot.cable_muted and sent:
-        causes.append(("cable_muted", "Windows에서 CABLE Output의 음소거와 입력 음량을 확인하세요.", "red"))
+        causes.append(("cable_muted", say("Windows에서 CABLE Output의 음소거와 입력 음량을 확인하세요."), "red"))
     if host and host.state.get("Error") and not host.worker.is_alive():
         causes.append(("host", host.state["Error"], "red"))
     if not sent and not any(not app.is_cable(name) for _, name in app.outputs):

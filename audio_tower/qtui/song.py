@@ -24,6 +24,7 @@ fill is: ready, the voice's level in dB (준비 while nothing is heard); recordi
 
 from __future__ import annotations
 
+from ..words import say
 import collections
 import math
 
@@ -1193,8 +1194,8 @@ class SongView:
             missing_device = True
         elif virtual:
             status = "송출 중" if live else "송출 대기"
-            hint = ("음성 채팅 입력: CABLE Output 또는 기본 통신 장치"
-                    if current == cable else "가상 마이크에는 일반 CABLE Input을 선택하세요.")
+            hint = (say("음성 채팅 입력: CABLE Output 또는 기본 통신 장치")
+                    if current == cable else say("가상 마이크에는 일반 CABLE Input을 선택하세요."))
             if local is None and current == cable:
                 hint = NO_EARPHONES  # 듣는 장치 is off: say why under the group
                 missing_device = True

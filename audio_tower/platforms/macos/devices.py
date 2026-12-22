@@ -15,7 +15,8 @@ def virtual_input(name):
 def _choices(audio, kind):
     hosts = audio.query_hostapis()
     devices = [(i, d) for i, d in enumerate(audio.query_devices())
-               if d.get("max_" + kind + "_channels", 0) > 0]
+               if d.get("max_" + kind + "_channels", 0) > 0
+               and d["name"].strip() != "Audio Tower Tap"]  # a running tap's private device
     if not devices:
         return [], -1
     host = hosts[devices[0][1]["hostapi"]]

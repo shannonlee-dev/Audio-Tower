@@ -86,7 +86,7 @@ app = QApplication([])
 theme.apply(app)
 root = Root()
 mac = select_platform('darwin')
-assert mac.console is None
+assert mac.console is not None  # 소리 길 and its pages, from Core Audio
 def wait(condition):
     deadline = time.monotonic()+8
     while not condition():
@@ -103,8 +103,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(mac.desktop, 'desktop_fo
     buttons = list(studio.view.preset_buttons.values())
     assert all(row.rect().contains(b.geometry()) for b in buttons)
     assert not any(a.geometry().intersects(b.geometry()) for i, a in enumerate(buttons) for b in buttons[i + 1:])
-    assert studio.console is None and not studio.native_audio
-    assert not studio.view.both_button.isVisible()
+    assert studio.console is not None and not studio.native_audio
     studio.view.show_level(.9, -21.5, True)
     assert studio.view.voice_db.text() == "목소리 -21.5 dBFS"
     studio.view.show_level(.9, -100, True)

@@ -3,6 +3,7 @@ page of grouped lists. Never simulate Game Bar keystrokes."""
 
 from __future__ import annotations
 
+from ..words import say
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
@@ -59,8 +60,8 @@ SHORTCUTS = ((("Win", "G"), "설정 확인"), (("Win", "Alt", "R"), "녹화 시�
              (("Win", "Alt", "M"), "녹화 중 마이크 전환"))
 CONTROL_WIDTH = 300  # the condition popups, one width so their left edges line up
 # The guide's note while a Windows capture switch keeps the picks out of the video.
-AUDIO_NOTE = "Windows 캡처에서 소리가 꺼져 있어 영상에 소리가 담기지 않습니다."
-MIC_NOTE = "Windows 캡처에서 마이크가 꺼져 있어 녹화 마이크 소리가 담기지 않습니다."
+AUDIO_NOTE = say("Windows 캡처에서 소리가 꺼져 있어 영상에 소리가 담기지 않습니다.")
+MIC_NOTE = say("Windows 캡처에서 마이크가 꺼져 있어 녹화 마이크 소리가 담기지 않습니다.")
 # 내 목소리's line while 녹화 마이크 is 꺼짐: the row follows that pick.
 VOICE_FOLLOWS = "녹화 마이크 설정을 따릅니다."
 
@@ -138,13 +139,13 @@ class GameBar:
             return box
 
         self.mode = choice("녹음할 오디오", ("게임", "모두 (다른 앱과 시스템 포함)", "없음 (무음 영상)"))
-        self.mic = choice("녹화 마이크", ("꺼짐", "가상 마이크 (CABLE Output)", "실제 마이크 (원본)"))
+        self.mic = choice("녹화 마이크", ("꺼짐", say("가상 마이크 (CABLE Output)"), "실제 마이크 (원본)"))
         self.chat = choice("팀원 목소리 출처",
                            ("잘 모름", "게임 소리에 섞여 있음", "별도 통화 앱", "공유하는 Chrome 탭"))
         column.addWidget(group)
         column.addSpacing(8)
-        column.addWidget(footnote("Xbox Game Bar 녹화를 준비합니다. Game Bar에서 고른 것과 같게 "
-                                  "맞추면 아래에 녹화될 소리를 보여 줍니다."))
+        column.addWidget(footnote(say("Xbox Game Bar 녹화를 준비합니다. Game Bar에서 고른 것과 같게 "
+                                  "맞추면 아래에 녹화될 소리를 보여 줍니다.")))
 
         # 영상에 들어갈 소리: the predicted soundtrack, one source per row. Every row keeps
         # one height; only its words and tints change.
@@ -176,7 +177,7 @@ class GameBar:
         guide = QHBoxLayout()
         guide.setContentsMargins(INSET, 0, INSET, 0)
         guide.setSpacing(6)
-        guide.addWidget(Text("Game Bar에서 확인", tone="quiet", size=12))
+        guide.addWidget(Text(say("Game Bar에서 확인"), tone="quiet", size=12))
         self.guide_audio = Text("", size=12, weight="semibold")
         guide.addWidget(self.guide_audio)
         guide.addWidget(Text("/", tone="quiet", size=12))
@@ -195,7 +196,7 @@ class GameBar:
         warn.setSpacing(12)
         self.warning = footnote()
         warn.addWidget(self.warning, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.capture_help = pill("Windows 캡처 설정", self.open_settings)
+        self.capture_help = pill(say("Windows 캡처 설정"), self.open_settings)
         policy = self.capture_help.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.capture_help.setSizePolicy(policy)
@@ -206,10 +207,10 @@ class GameBar:
         self.captured = CAPTURE_UNKNOWN
 
         # Windows 캡처: what Windows itself captures, and the way to its settings.
-        section(column, "Windows 캡처")
+        section(column, say("Windows 캡처"))
         group = Group()
         _row, line = group_line(group)
-        line.addWidget(Text("Game Bar가 담는 소리와 마이크"), 1)
+        line.addWidget(Text(say("Game Bar가 담는 소리와 마이크")), 1)
         # Filled from the registry when the page opens and every 3 s after. It keeps the room
         # of its longest reading, so a changed value never moves the button beside it.
         self.saved = Text("", tone="quiet", tabular=True)
@@ -219,7 +220,7 @@ class GameBar:
         self.saved.setMinimumWidth(max(metrics.horizontalAdvance(saved_text(a, m))
                                        for a in SAVED_VALUES for m in SAVED_VALUES) + 2)
         line.addWidget(self.saved)
-        self.settings_button = pill("Windows 캡처 설정", self.open_settings)
+        self.settings_button = pill(say("Windows 캡처 설정"), self.open_settings)
         line.addWidget(self.settings_button)
         column.addWidget(group)
 
@@ -259,7 +260,7 @@ class GameBar:
         self.cable_help = QWidget()
         help_row = QHBoxLayout(self.cable_help)
         help_row.setContentsMargins(0, 0, 0, 0)
-        help_row.addWidget(pill("VB-CABLE 설치 안내", lambda: desk.cable_guide()))
+        help_row.addWidget(pill(say("VB-CABLE 설치 안내"), lambda: desk.cable_guide()))
         self.cable_help.hide()
         notes.addWidget(self.cable_help, 0, Qt.AlignmentFlag.AlignTop)
         column.addLayout(notes)
@@ -301,7 +302,7 @@ class GameBar:
         try:
             self.desk.services.open_settings("gaming-gamedvr")
         except (OSError, AttributeError):
-            self.desk.app.show_warning("캡처 설정", "Windows 설정 → 게임 → 캡처를 직접 여세요.")
+            self.desk.app.show_warning("캡처 설정", say("Windows 설정 → 게임 → 캡처를 직접 여세요."))
 
     def toggle_voice(self):
         app, v = self.desk.app, self.desk.view
@@ -368,7 +369,7 @@ class GameBar:
                 lead.setAccessibleDescription(label)
         # The virtual mic's code is tinted while something is sent to it.
         self.send_badge.paint(bool(voice or chrome))
-        source = ("꺼짐", "CABLE Output", "실제 마이크")[self.mic.current()]
+        source = ("꺼짐", say("CABLE Output"), "실제 마이크")[self.mic.current()]
         audio = f"녹음할 오디오: {self.mode.get().split(' (')[0]}"
         note = "10초 시험 녹화 후 Win + G 갤러리에서 실제 소리를 확인하세요."
         tone = "quiet"
@@ -380,11 +381,11 @@ class GameBar:
         elif mic == "cable":
             tone = "amber"
             if not snapshot.available or snapshot.cable_muted:
-                note = "CABLE Output의 연결, 음소거, 음량을 먼저 확인하세요."
+                note = say("CABLE Output의 연결, 음소거, 음량을 먼저 확인하세요.")
             elif not (voice or chrome):
                 note = "현재 가상 마이크로 보내는 소리가 없습니다."
             else:
-                note = "Game Bar 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다."
+                note = say("Game Bar 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다.")
         elif mic == "raw" and app.monitor_on and app.monitor.using_native:
             note, tone = "마이크를 Audio Tower가 독점 중이면 원본 녹음이 안 될 수 있습니다.", "amber"
         self.guide_audio.configure(text=audio)

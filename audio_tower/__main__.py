@@ -4,6 +4,11 @@ import sys
 
 
 def main() -> int:
+    if sys.platform == "darwin":
+        # macOS' words for the screens, before any of them is imported.
+        from audio_tower import words
+        from audio_tower.platforms.macos.words import PAIRS
+        words.use(PAIRS)
     from audio_tower.bootstrap import select_platform
 
     try:

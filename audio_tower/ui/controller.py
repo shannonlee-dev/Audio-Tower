@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..words import say
 import functools
 import queue
 import tempfile
@@ -39,8 +40,8 @@ HELP_TITLE = "도움말과 단축키"
 # The last part names what the row's words point at (Console.land): it is marked there.
 HELP_GUIDES = [
     ("Discord가 내 목소리를 못 들어요",
-     "가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
-     "Discord 입력은 CABLE Output이어야 합니다.", "소리 길", "map", "virtual"),
+     say("가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
+     "Discord 입력은 CABLE Output이어야 합니다."), "소리 길", "map", "virtual"),
     ("이어폰에서 내 목소리가 안 들려요",
      "듣는 장치 카드에서 그 장치 줄의 목소리를 켜세요. 줄이 없으면 장치 추가로 고르세요.",
      "소리 길", "map", "outputs"),
@@ -271,7 +272,7 @@ class RecorderApp:
             keys += [("F5", "장치 새로고침"), ("F1", "단축키 안내")]
         moves = label("이동", [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")])
         if console:
-            moves.append(("화살표", "소리 길의 연결선과 Windows 장치 사이 이동"))
+            moves.append(("화살표", say("소리 길의 연결선과 Windows 장치 사이 이동")))
         if console:
             return [HELP_ROWS, app, keys, moves]
         # The studio alone (macOS): the keys as that keyboard names them.

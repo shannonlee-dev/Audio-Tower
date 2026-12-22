@@ -1,19 +1,20 @@
 """Read one set of engine and endpoint observations for all console pages."""
 
+from ..words import say
 from dataclasses import dataclass
 
 from ..core.gamebar import preview
-from ..core.routes import LiveRoutes, live_routes, outputs
+from ..core.routes import LiveRoutes, is_cable, is_cable_source, live_routes, outputs
 
 
 def is_virtual_mic(row):
     """VB-CABLE's recording side, CABLE Output: the virtual mic voice chat listens to."""
-    return bool(row.capture and row.name.lower().startswith("cable output"))
+    return bool(row.capture and is_cable_source(row.name))
 
 
 def cable_pair(rows):
     source = next((d for d in rows if is_virtual_mic(d)), None)
-    sink = next((d for d in rows if not d.capture and d.name.lower().startswith("cable input")), None)
+    sink = next((d for d in rows if not d.capture and is_cable(d.name)), None)
     return source, sink
 
 
@@ -83,19 +84,19 @@ ENGINE_DETAIL = "불러오지 못한 파일: ta_tune.dll"
 # VB-CABLE has one recovery everywhere: its install guide (the 가상 마이크 card's button, the
 # button on 녹화 소리). The app watches Windows' device list and reads the cable in as soon as
 # it appears there (or on F5), so the app need not start again (Console.find_cable).
-NO_CABLE = "VB-CABLE을 찾지 못했습니다. 설치 안내를 따르면 앱이 알아서 찾습니다."
+NO_CABLE = say("VB-CABLE을 찾지 못했습니다. 설치 안내를 따르면 앱이 알아서 찾습니다.")
 NO_MIC = "마이크를 찾지 못했습니다. 연결한 뒤 F5 또는 새로고침을 누르세요."
 NO_OUTPUT = "출력 장치를 찾지 못했습니다. 이어폰이나 스피커를 연결한 뒤 F5 또는 새로고침을 누르세요."
 NO_EARPHONES = "이어폰이나 스피커를 찾지 못했습니다. 연결한 뒤 F5 또는 새로고침을 누르세요."
-NO_CABLE_INPUT = "출력 목록에 CABLE Input이 없습니다. VB-CABLE 연결을 확인하고 F5 또는 새로고침을 누르세요."
+NO_CABLE_INPUT = say("출력 목록에 CABLE Input이 없습니다. VB-CABLE 연결을 확인하고 F5 또는 새로고침을 누르세요.")
 NO_TUNE_OUTPUT = "출력 장치가 있어야 튠을 켤 수 있습니다. 위 출력부터 연결하세요."
 # My voice on a device Windows reports as speakers (EndpointFormFactor Speakers) can reach
 # the mic again and howl: 듣는 장치's row says so as its 목소리 switch is about to be pressed.
 # Only that report counts; a monitor or a line out may be speakers or a headphone jack, and
 # Windows cannot tell, so nothing is said there.
 FEEDBACK = "켜면 하울링이 날 수 있음"
-FEEDBACK_WHY = ("Windows가 이 장치를 스피커로 알립니다. 마이크가 여기서 나는 내 목소리를 다시 들으면 "
-                "하울링이 날 수 있습니다. 이어폰으로 듣거나 스피커 음량을 낮추세요.")
+FEEDBACK_WHY = (say("Windows가 이 장치를 스피커로 알립니다. 마이크가 여기서 나는 내 목소리를 다시 들으면 "
+                "하울링이 날 수 있습니다. 이어폰으로 듣거나 스피커 음량을 낮추세요."))
 # The cause behind each reason, so a page says one cause once (see Console.render).
 CAUSE = {NO_ENGINE: "engine", NO_CABLE: "cable", NO_CABLE_INPUT: "cable", NO_MIC: "mic",
          NO_OUTPUT: "output", NO_EARPHONES: "output", NO_TUNE_OUTPUT: "output"}
@@ -245,7 +246,7 @@ def send_part(receivers, available, muted, voice, chrome, direct=False, tune="")
         return Part(title, "보내는 소리 없음", "", listener=listener)
     chrome = chrome or direct
     if muted and (voice or chrome):
-        return Part(title, "들리는 소리 없음", "Windows에서 CABLE Output이 음소거되어 있습니다.",
+        return Part(title, "들리는 소리 없음", say("Windows에서 CABLE Output이 음소거되어 있습니다."),
                     listener=listener)
     named = "내 목소리" + (f", 튠 {tune}" if tune else "")
     if voice and chrome:
@@ -305,7 +306,7 @@ def listen_part(device, voice=False, apps=(), preview=False, muted=False, receiv
     title = f"{both}{toward(last)} 듣는 소리"
     listener = devices_name(names)
     if muted:
-        return Part(title, "들리는 소리 없음", "Windows에서 이 장치가 음소거되어 있습니다.",
+        return Part(title, "들리는 소리 없음", say("Windows에서 이 장치가 음소거되어 있습니다."),
                     listener=listener)
     main = ", ".join(words) or "들리는 소리 없음"
     brief = brief_list(words, lead[0].apps)
@@ -340,9 +341,9 @@ RECORD_ROWS = ("게임 소리", "팀원 목소리", "내 목소리", "Chrome", "
 # platforms' saved_settings reads them: 켜짐, 꺼짐 or 미확인. Before they are read, and while
 # the registry cannot say, the prediction follows the page's picks alone.
 CAPTURE_UNKNOWN = ("미확인", "미확인")
-CAPTURE_AUDIO_OFF = "Windows 캡처에서 소리가 꺼져 있습니다."
-CAPTURE_MIC_OFF = "Windows 캡처에서 마이크가 꺼져 있습니다."
-CAPTURE_FIX = "녹화 소리의 Windows 캡처 설정에서 켜세요."
+CAPTURE_AUDIO_OFF = say("Windows 캡처에서 소리가 꺼져 있습니다.")
+CAPTURE_MIC_OFF = say("Windows 캡처에서 마이크가 꺼져 있습니다.")
+CAPTURE_FIX = say("녹화 소리의 Windows 캡처 설정에서 켜세요.")
 
 
 def capture_off(saved, mic):
