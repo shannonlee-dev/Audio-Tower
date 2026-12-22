@@ -243,7 +243,7 @@ class Recorder:
                     failures.append(f"{candidate}Hz: {exc}")
             if stream is None and not self.stop_requested.is_set():
                 raise RuntimeError(
-                    "마이크를 열 수 없습니다. 연결, Windows 마이크 권한 및 "
+                    "마이크를 열 수 없습니다. 연결, 마이크 권한 및 "
                     "다른 앱의 사용 여부를 확인하세요.\n" + "\n".join(failures)
                 )
             if stream is not None and not self.stop_requested.is_set():

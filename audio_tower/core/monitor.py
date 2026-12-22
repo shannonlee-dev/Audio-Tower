@@ -199,6 +199,7 @@ class Monitor:
         out_info = devices[output]
         channels = max(1, min(2, out_info["max_output_channels"]))
         extra = self.devices.stream_settings(self.audio, out_info["hostapi"])
+        options = self.devices.monitor_options()  # buffer request: the host's low-latency form
         rates = [
             int(round(out_info["default_samplerate"])),
             int(round(devices[source]["default_samplerate"])),
@@ -232,9 +233,9 @@ class Monitor:
                     samplerate=rate,
                     channels=(1, channels),
                     dtype="int16",
-                    latency="low",
                     callback=callback,
                     extra_settings=extra,
+                    **options,
                 )
                 try:
                     stream.start()

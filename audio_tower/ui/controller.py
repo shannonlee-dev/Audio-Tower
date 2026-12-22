@@ -272,7 +272,12 @@ class RecorderApp:
         moves = label("이동", [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")])
         if console:
             moves.append(("화살표", "소리 길의 연결선과 Windows 장치 사이 이동"))
-        return [HELP_ROWS, app, keys, moves] if console else [keys, moves]
+        if console:
+            return [HELP_ROWS, app, keys, moves]
+        # The studio alone (macOS): the keys as that keyboard names them.
+        from ..qtui.kit import key_text
+        return [[(key_text(key), key_text(action)) for key, action in group]
+                for group in (keys, moves)]
 
     def help_guides(self):
         """The F1 sheet's 이럴 때 rows with the view each opens: (situation, check, view,

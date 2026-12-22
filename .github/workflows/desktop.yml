@@ -21,7 +21,7 @@ jobs:
         if: runner.os == 'macOS'
         with:
           repository: shannonlee-dev/vocal-tune-engine
-          ref: 646dcc79739af7c29609d19fea1c7467dbdefcdf
+          ref: c3cb4d376534e2f1237e87f2c0c6645c3f37d456
           path: vocal-tune-engine
           persist-credentials: false
       - if: runner.os == 'macOS'

@@ -9,6 +9,14 @@ src=$(bash scripts/prepare-grip.sh)
 xcrun clang++ -std=c++20 -O3 -dynamiclib -I"$src" "$src/api/ta_tune.cpp" \
     -install_name @rpath/libta_tune.dylib -o audio_tower/tune/libta_tune.dylib
 QT_QPA_PLATFORM=offscreen uv run --locked python -m unittest discover -s tests
+# The app's icon: the PNG at Finder's sizes, packed by iconutil.
+iconset=build/AudioTower.iconset
+rm -rf "$iconset" && mkdir -p "$iconset"
+for size in 16 32 128 256 512; do
+    sips -z $size $size assets/audio-tower.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) assets/audio-tower.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o build/AudioTower.icns
 uv run --locked python -m PyInstaller --clean --noconfirm AudioTower-mac.spec
 app="dist/Audio Tower.app"
 codesign --verify --deep --strict "$app"

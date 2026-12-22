@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
@@ -92,6 +93,11 @@ class FocusRingTests(unittest.TestCase):
         letter, and (Korean input mode) by the Windows virtual key when the letter is hidden."""
         from PySide6.QtGui import QKeyEvent
 
+        from audio_tower.qtui import kit
+
+        keys = patch.object(kit, "NATIVE_KEYS", kit.WINDOWS_KEYS)
+        keys.start()
+        self.addCleanup(keys.stop)
         seen = []
         self.root.bind("<Control-KeyPress>", lambda event: seen.append(event.keycode) or "break")
         control = Qt.KeyboardModifier.ControlModifier
@@ -119,6 +125,11 @@ class FocusRingTests(unittest.TestCase):
         not from the number pad (Windows' Alt character entry)."""
         from PySide6.QtGui import QKeyEvent
 
+        from audio_tower.qtui import kit
+
+        keys = patch.object(kit, "NATIVE_KEYS", kit.WINDOWS_KEYS)
+        keys.start()
+        self.addCleanup(keys.stop)
         seen = []
         for n in (1, 7):
             self.root.bind(f"<Alt-Key-{n}>", lambda event, n=n: seen.append(n) or "break")
@@ -136,6 +147,38 @@ class FocusRingTests(unittest.TestCase):
                                 (alt, 0x32, Qt.Key.Key_2)):  # bound to nothing
             QApplication.sendEvent(self.tab, QKeyEvent(QEvent.Type.KeyPress, key, mods, 0, code, 0, ""))
         self.assertEqual(seen, [7, 1, 1])
+
+    def test_mac_key_codes_are_not_read_as_windows_virtual_keys(self):
+        """macOS sends keyboard position codes: Command+R is 0x0F and Option+1 is 0x12, while
+        82 (Windows' R) is the number pad's 0 and 0x31 (Windows' 1) the space bar."""
+        from PySide6.QtGui import QKeyEvent
+
+        from audio_tower.qtui import kit
+
+        keys = patch.object(kit, "NATIVE_KEYS", kit.MAC_KEYS)
+        keys.start()
+        self.addCleanup(keys.stop)
+        letters, digits = [], []
+        self.root.bind("<Control-KeyPress>", lambda event: letters.append(event.keycode) or "break")
+        for n in (1, 7):
+            self.root.bind(f"<Alt-Key-{n}>", lambda event, n=n: digits.append(n) or "break")
+        control, alt = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier
+
+        def send(key, mods, code, text=""):
+            return QApplication.sendEvent(
+                self.tab, QKeyEvent(QEvent.Type.KeyPress, key, mods, 0, code, 0, text))
+
+        # 두벌식 hides the letter: the position code still finds R and S.
+        self.assertTrue(send(Qt.Key.Key_unknown, control, 0x0F, "ㄱ"))
+        self.assertTrue(send(Qt.Key.Key_unknown, control, 0x01, "ㄴ"))
+        send(Qt.Key.Key_0, control | Qt.KeyboardModifier.KeypadModifier, 82, "0")  # pad 0
+        self.assertEqual(letters, [82, 83])
+        # Option+1 types ¡ and Option+7 ¶: the digit row's position names the preset.
+        self.assertTrue(send(Qt.Key.Key_exclamdown, alt, 0x12, "¡"))
+        self.assertTrue(send(Qt.Key.Key_paragraph, alt, 0x1A, "¶"))
+        send(Qt.Key.Key_Space, alt, 0x31, " ")  # the space bar, Windows' code for 1
+        send(Qt.Key.Key_Tab, alt, 0x30)
+        self.assertEqual(digits, [1, 7])
 
     def test_enter_presses_a_button_moved_onto_as_space_does(self):
         from PySide6.QtTest import QTest

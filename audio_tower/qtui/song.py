@@ -79,6 +79,7 @@ from ..ui.routing import (
 from . import theme
 from .app_mixer import Elided
 from .kit import (
+    key_text,
     DISABLED_TRACK,
     RING_STROKES,
     VOICE_TRACK,
@@ -137,6 +138,7 @@ PITCH_IDLE = "튠을 켜면\n" + PITCH_SHOWS
 PITCH_NO_OUTPUT = "장치를 연결해 튠을 켜면\n" + PITCH_SHOWS
 # The route note while no output is listed: the cause is the popup's, the way out is the
 # 새로고침 over the group (the studio's only one) or F5.
+SPEAKER_FEEDBACK = "스피커로 들으면 마이크가 그 소리를 다시 받아 울립니다. 이어폰을 연결하세요."
 NO_OUTPUT_HINT = "장치를 연결한 뒤 F5 또는 위 새로고침을 누르세요."
 # Under the presets while the note above names the missing output: what it means for tune.
 TUNE_NEEDS_OUTPUT = "출력 장치를 연결하면 튠을 켤 수 있습니다."
@@ -173,7 +175,7 @@ KEY_FIRST = "비트 키를 고르면 바꿀 수 있습니다"
 # that answer (or the page, once 키 찾기 has started over).
 KEY_FROM, KEY_DOUBT = "키 찾기 결과", "애매함"
 KEY_ANSWER, KEY_PAGE = "키 찾기 결과 보기", "키 찾기 열기"
-RECORD_TIP, STOP_TIP = "녹음 시작 (Ctrl+R)", "녹음 종료 및 저장 (Ctrl+S)"
+RECORD_TIP, STOP_TIP = key_text("녹음 시작 (Ctrl+R)"), key_text("녹음 종료 및 저장 (Ctrl+S)")
 READY_WORD = "준비"  # the record ring's centre while ready and nothing is heard
 
 RING = 220           # the record control: kit.Ring at its largest size
@@ -387,7 +389,7 @@ class TuneButton(QAbstractButton):
         self.setAccessibleName(", ".join(part for part in (preset.name, self.sound, code) if part))
         # Its key is its place in the grid (Alt+1 for the first); a screen reader hears it
         # after the state.
-        self.key_text = preset_key(version)
+        self.key_text = key_text(preset_key(version))
         self.setAccessibleDescription(self._described("꺼짐"))
         self.setToolTip(f"{label}\n{preset.description}\n{CHROMATIC_RULE}"
                         + (f"\n켜고 끄기: {self.key_text}" if self.key_text else ""))
@@ -498,7 +500,7 @@ class DrySwitch(Switch):
         self.state_text, self._state, self.why = "OFF", "normal", ""
         key = next(k for k, v in VERSION_SHORTCUTS.items() if v == DRY)
         self.setAccessibleName(DRY_TITLE)
-        self.setToolTip(f"{PRESETS[DRY].description}\n켜고 끄기: Ctrl+{key.upper()}")
+        self.setToolTip(f"{PRESETS[DRY].description}\n켜고 끄기: {key_text('Ctrl+' + key.upper())}")
 
     def show_state(self, text, tone, enabled, why=""):
         why = "" if enabled else why
@@ -784,6 +786,7 @@ class SongView:
             self.routes.add(button)
         lines.addWidget(self.routes)
         self.single_output = actions["platform"].console is None
+        self.feedback_risk = actions["platform"].devices.feedback_risk
         if self.single_output:
             self.both_button.hide()
         self._add(route, send)
@@ -1204,6 +1207,8 @@ class SongView:
             hint = ("통화 앱에서 같은 가상 장치를 마이크로 선택하세요." if virtual else
                     "출력 목록에서 이어폰 또는 설치된 가상 장치를 선택하세요.")
             missing_device = False
+            if not virtual and current >= 0 and self.feedback_risk(self.monitor_output.get()):
+                hint, missing_device = SPEAKER_FEEDBACK, True
         hint_tone = "amber" if missing_device else "quiet"
         if why and not idle:
             # Every button is off for one reason: the note under the group says it, cause and
@@ -1579,7 +1584,7 @@ class SongView:
         y = cy + r + 22 * s
         if ready:
             words = STOP_WORDS if recording else RECORD_WORDS
-            key = "Ctrl+S" if recording else "Ctrl+R"
+            key = key_text("Ctrl+S" if recording else "Ctrl+R")
             key_font = theme.font(12 * s, "medium", tabular=True)
             dot, gap, key_gap = 4 * s, 7 * s, 9 * s
             lw = QFontMetricsF(caption).horizontalAdvance(words)
