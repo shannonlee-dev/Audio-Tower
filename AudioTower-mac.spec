@@ -11,5 +11,6 @@ a = Analysis(['audio_tower/__main__.py'], pathex=[SPECPATH],
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='AudioTower', console=False)
 coll = COLLECT(exe, a.binaries, a.datas, name='AudioTower-mac')
-app = BUNDLE(coll, name='Audio Tower.app', bundle_identifier='dev.shannonlee.audio-tower',
+app = BUNDLE(coll, name='Audio Tower.app', icon='build/AudioTower.icns',
+             bundle_identifier='dev.shannonlee.audio-tower',
              info_plist={'NSMicrophoneUsageDescription': '목소리를 녹음하고 선택한 장치로 들려주기 위해 마이크를 사용합니다.'})

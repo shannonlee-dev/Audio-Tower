@@ -62,8 +62,9 @@ native/                vocal-tune-engine에 덧붙이는 패치와 그립 엔진
 ## 계층과 플랫폼 경계
 
 - `bootstrap.select_platform()`이 실행 환경을 고르고, 컨트롤러와 화면은 `ports.Platform`으로 받은 구현만 쓴다. 공통 화면이나 코어가 플랫폼 구현을 직접 import하면 `tests/test_platforms.py`가 실패한다. 코어에는 장치 정책과 스트림을 주입한다.
+- 단축키는 `qtui/kit.py`가 키보드의 네이티브 키 코드로 읽는다(한글 입력 중에도 동작). Windows는 가상 키, macOS는 키 위치 코드(kVK)라서 표가 따로 있고(`kit.NATIVE_KEYS`), macOS에서는 표기도 `⌘`·`⌥`로 바꾼다(`kit.key_text`).
 - 컨트롤러는 Qt 이전부터 쓰던 Tk식 호출(`root.after`, `Var`, `configure(state=…)`)로 화면을 다룬다. `qtui/kit.py`가 이 호출을 Qt로 구현하므로 컨트롤러는 tkinter를 import하지 않는다. 화면 클래스(`SongView`)는 `qtui/song.py`에서 가져온다.
-- Windows에서만 콘솔 서비스(소리 길, 앱별 믹서, 녹화 소리, Chrome 공유)를 넘긴다. WASAPI 듣기, 녹음 탭, 루프백은 `platforms/windows/native.py`가 맡는다. macOS는 콘솔 없이 녹음실만 열고 PortAudio 출력 하나만 쓴다.
+- Windows에서만 콘솔 서비스(소리 길, 앱별 믹서, 녹화 소리, Chrome 공유)를 넘긴다. WASAPI 듣기, 녹음 탭, 루프백은 `platforms/windows/native.py`가 맡는다. macOS는 콘솔 없이 녹음실만 열고 PortAudio 출력 하나만 쓴다. PortAudio에 넘기는 버퍼 요청(`devices.monitor_options`)은 플랫폼이 정한다: Windows는 `"low"`, macOS는 5 ms 요청에 128프레임 블록이다(`"low"`는 MacBook에서 입력만 약 120 ms를 잡는다).
 - 가상 장치가 목록에 있다고 송출에 성공한 것은 아니다. 열린 경로는 `Monitor.open_outputs`로 확인한다.
 - 공용 `utils.py`나 거대한 상수 파일을 만들지 않는다. 상수는 쓰는 모듈에 둔다.
 

@@ -57,9 +57,11 @@ WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-shortcut.ps1
    ```
 
-### macOS (실험 단계)
+### macOS (녹음실)
 
-녹음실만 개발 중이며, 실제 Mac에서 빌드와 오디오 입출력을 아직 확인하지 않았습니다. 마이크 녹음, WAV 재생, 튠, 출력 하나로 듣기를 지원하고, 소리 길·앱별 믹서·Game Bar·Chrome 공유·MR 자동 녹음·동시 출력은 지원하지 않습니다.
+Mac에서는 녹음실만 동작합니다. 마이크 녹음, 일곱 가지 튠과 원음, 테이크 재생, 출력 하나로 듣기를 지원하고, 소리 길·앱별 믹서·Game Bar·Chrome 공유·MR 자동 녹음·키 찾기·동시 출력은 지원하지 않습니다.
+
+Apple 실리콘 MacBook Pro(macOS 26, 내장 마이크와 스피커)에서 엔진 빌드, 테스트, 앱 패키징, 녹음과 튠한 테이크 저장을 확인했습니다. 외장 오디오 인터페이스, 가상 장치(BlackHole), 마이크 권한 거절, 장치 분리는 아직 확인하지 않았습니다.
 
 [uv](https://docs.astral.sh/uv/), Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(이 저장소와 같은 상위 폴더, 또는 `VOCAL_TUNE_ROOT`로 지정)이 필요합니다. BlackHole 같은 가상 장치는 따로 설치합니다.
 
@@ -69,6 +71,10 @@ bash scripts/build-macos.sh
 ```
 
 결과물은 `dist/Audio Tower.app`과 `dist/AudioTower-mac.zip`입니다(Apple 공증 없음). 처음 녹음할 때 마이크 접근을 허용하고, 설정은 `~/Library/Application Support/Audio Tower/`에 저장됩니다.
+
+- 단축키는 `Ctrl` 대신 `⌘`, `Alt` 대신 `⌥`입니다(녹음 `⌘R`, 저장 `⌘S`, 튠 버전 `⌥1`~`7`). 화면에도 그렇게 표시됩니다.
+- 듣기 지연은 내장 마이크와 스피커에서 약 65 ms입니다(튠 제외). 이 가운데 약 30 ms는 내장 마이크 자체의 지연이라, 오디오 인터페이스를 쓰면 줄어듭니다.
+- 스피커로 들으면 마이크가 그 소리를 다시 받아 울립니다. 출력이 스피커이면 녹음실이 이어폰을 연결하라고 알립니다.
 
 ## 빠른 시작
 

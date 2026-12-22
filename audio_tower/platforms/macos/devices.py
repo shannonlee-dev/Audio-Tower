@@ -40,3 +40,18 @@ def monitor_input(audio, device):
 
 def stream_settings(audio, host):
     return None
+
+
+def monitor_options():
+    """PortAudio's "low" asks Core Audio for the devices' default buffers, which on a MacBook
+    is about 120 ms of input alone (measured, macOS 26, built-in microphone and speakers:
+    119 + 21 ms). A 5 ms request in 128-frame blocks gives 44 + 21 ms with no dropped block
+    while the tuner runs in the callback; 64-frame blocks did drop some."""
+    return {"latency": (0.005, 0.005), "blocksize": 128}
+
+
+def feedback_risk(output):
+    """Speakers play the monitored voice back into the microphone. Core Audio names a Mac's
+    own output "MacBook Pro Speakers" (스피커 in Korean)."""
+    name = output.casefold()
+    return "speaker" in name or "스피커" in name

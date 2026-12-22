@@ -25,7 +25,7 @@ from ..core.takes import companions, has_backing, scan_recordings, take_processi
 from ..ui.dialogs import messagebox
 from . import theme
 from .dialogs import explain, output_action
-from .kit import focus_ring, key_focus, pill, separator
+from .kit import focus_ring, key_focus, key_text, pill, separator
 from .mixer import MixerWindow
 from .theme import CARD, CHROME, FAINT, QUIET, TEXT, VOICE, WHITE, polish, rgba
 
@@ -299,7 +299,7 @@ class SongTakes:
         self.count = QLabel("")
         polish(self.count, tone="quiet", kind="small")
         self.folder_button = pill("폴더")
-        self.folder_button.setToolTip("테이크 폴더 열기 (Ctrl+O)")
+        self.folder_button.setToolTip(key_text("테이크 폴더 열기 (Ctrl+O)"))
         # The list's column names, a Mac table's header: over the list only while it shows.
         self.columns = QWidget()
         names = QHBoxLayout(self.columns)
@@ -345,7 +345,7 @@ class SongTakes:
         empty_layout.addWidget(self.empty_text)
         empty_layout.addSpacing(px(EMPTY_GAP))
         self.record_pill = pill("녹음 시작")
-        self.record_pill.setToolTip("녹음 시작 (Ctrl+R)")
+        self.record_pill.setToolTip(key_text("녹음 시작 (Ctrl+R)"))
         empty_layout.addWidget(self.record_pill, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         self.empty.hide()

@@ -46,6 +46,31 @@ class PlatformTests(unittest.TestCase):
         self.assertTrue(devices.virtual_output("BlackHole 2ch"))
         self.assertFalse(devices.virtual_output("Phones"))
 
+    def test_mac_monitor_asks_for_small_buffers_and_warns_about_speakers(self):
+        from audio_tower.platforms.macos import devices as mac
+        from audio_tower.platforms.windows import devices as windows
+
+        # PortAudio's "low" is about 120 ms of input on a MacBook: macOS names its request.
+        self.assertEqual(mac.monitor_options(), {"latency": (0.005, 0.005), "blocksize": 128})
+        self.assertEqual(windows.monitor_options(), {"latency": "low"})
+        self.assertTrue(mac.feedback_risk("MacBook Pro Speakers (기본)"))
+        self.assertTrue(mac.feedback_risk("MacBook Air 스피커"))
+        self.assertFalse(mac.feedback_risk("AirPods Pro"))
+        self.assertFalse(mac.feedback_risk("BlackHole 2ch"))
+        self.assertFalse(windows.feedback_risk("스피커(Realtek(R) Audio)"))
+
+    def test_shortcuts_are_written_as_the_mac_keyboard_names_them(self):
+        from unittest.mock import patch
+
+        from audio_tower.qtui import kit
+
+        with patch.object(kit, "MAC", True):
+            self.assertEqual(kit.key_text("녹음 시작 (Ctrl+R)"), "녹음 시작 (⌘R)")
+            self.assertEqual(kit.key_text("Alt+1~4"), "⌥1~4")
+            self.assertEqual(kit.key_text("Ctrl+Shift+X"), "⇧⌘X")
+        with patch.object(kit, "MAC", False):
+            self.assertEqual(kit.key_text("녹음 시작 (Ctrl+R)"), "녹음 시작 (Ctrl+R)")
+
     def test_mac_studio_can_record_and_close_without_windows(self):
         code = """
 import sys, time, tempfile, wave

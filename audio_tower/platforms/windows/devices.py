@@ -114,6 +114,14 @@ def stream_settings(audio, host):
     return None
 
 
+def monitor_options():
+    return {"latency": "low"}
+
+
+def feedback_risk(output):
+    return False  # Windows reports the form factor; 소리 길 shows it
+
+
 def virtual_output(name):
     from ...core.routes import is_cable
     return is_cable(name)

@@ -19,6 +19,7 @@ are set at once.
 from __future__ import annotations
 
 import math
+import sys
 import time
 from types import SimpleNamespace
 
@@ -83,6 +84,28 @@ _SHIFTED_DIGITS = {Qt.Key.Key_1: 1, Qt.Key.Key_Exclam: 1, Qt.Key.Key_2: 2, Qt.Ke
 # only, by Windows' virtual key where there is one, so the Korean IME cannot hide it; Alt with
 # the number pad's digits stays Windows' own character entry.
 _DIGITS = {getattr(Qt.Key, f"Key_{n}"): n for n in range(10)}
+
+# The native key codes behind event.nativeVirtualKey(), as (letters, digits): native code ->
+# the Windows virtual key the controller reads, and native code -> the digit-row digit.
+# Windows' own codes are ASCII. macOS sends its keyboard's position codes (kVK_ANSI_*), where
+# 82 is the number pad's 0 and 0x31 the space bar, so they are never read as Windows'.
+WINDOWS_KEYS = ({code: code for code in _VK.values()}, {0x30 + n: n for n in range(10)})
+MAC_KEYS = ({0x0F: 82, 0x01: 83, 0x23: 80, 0x1F: 79, 0x11: 84, 0x2D: 78, 0x20: 85, 0x22: 73,
+             0x28: 75, 0x26: 74, 0x1C: 56, 0x19: 57, 0x03: 70},
+            {0x1D: 0, 0x12: 1, 0x13: 2, 0x14: 3, 0x15: 4, 0x17: 5, 0x16: 6, 0x1A: 7, 0x1C: 8,
+             0x19: 9})
+NATIVE_KEYS = MAC_KEYS if sys.platform == "darwin" else WINDOWS_KEYS
+
+MAC = sys.platform == "darwin"
+
+
+def key_text(label: str) -> str:
+    """A shortcut as this desktop writes it. On macOS Qt's Ctrl is the Command key and Alt is
+    Option, so "Ctrl+R" is shown as ⌘R and "Alt+1" as ⌥1; elsewhere the label as it is."""
+    if not MAC:
+        return label
+    return label.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘").replace("Alt+", "⌥")
+
 
 _KEYED = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
           Qt.FocusReason.ShortcutFocusReason)
@@ -654,8 +677,8 @@ class Root(QMainWindow):
             if mods & Qt.KeyboardModifier.ControlModifier and not mods & (
                     Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier):
                 # The Korean IME can hide the letter; the virtual key survives it.
-                code = _VK.get(event.key(), event.nativeVirtualKey())
-                if code in _VK.values():
+                code = _VK.get(event.key()) or NATIVE_KEYS[0].get(event.nativeVirtualKey())
+                if code:
                     text = chr(code).lower()
                     if self._control(SimpleNamespace(keycode=code, state=0, keysym=text)) == "break":
                         return True
@@ -664,8 +687,9 @@ class Root(QMainWindow):
             mods = event.modifiers()
             if (mods & Qt.KeyboardModifier.ControlModifier and mods & Qt.KeyboardModifier.ShiftModifier
                     and not mods & Qt.KeyboardModifier.AltModifier):
-                code = event.nativeVirtualKey()
-                digit = code - 0x30 if 0x31 <= code <= 0x39 else _SHIFTED_DIGITS.get(event.key())
+                digit = NATIVE_KEYS[1].get(event.nativeVirtualKey())
+                if digit is None:
+                    digit = _SHIFTED_DIGITS.get(event.key())
                 callback = self._shifted.get(digit)
                 if callback is not None:
                     callback(SimpleNamespace(widget=self))
@@ -677,8 +701,10 @@ class Root(QMainWindow):
                     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
                     | Qt.KeyboardModifier.MetaModifier | Qt.KeyboardModifier.KeypadModifier)):
                 code = event.nativeVirtualKey()
-                digit = code - 0x30 if 0x30 <= code <= 0x39 else (
-                    None if code else _DIGITS.get(event.key()))
+                digit = NATIVE_KEYS[1].get(code)
+                if digit is None and (not code or sys.platform == "darwin"):
+                    # No native code (a synthesized key), or macOS, whose code 0 is the A key.
+                    digit = _DIGITS.get(event.key())
                 callback = self._alt.get(digit)
                 if callback is not None:
                     if callback(SimpleNamespace(widget=self)) == "break":
