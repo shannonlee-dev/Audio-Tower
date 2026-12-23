@@ -1,7 +1,7 @@
-"""The 상태 ring on the taskbar button, for the owner in a full-screen game or another window.
+"""The 상태 ring on the taskbar button, for the owner in a full-screen app or another window.
 
 The app's taskbar icon carries a small badge in the status ring's own colour (shell.status_ring):
-orange while my voice goes to the virtual mic (Discord hears it), green while I only hear it,
+orange while my voice goes to the virtual mic (Teams hears it), green while I only hear it,
 purple for 최종 입력 듣기 alone, red while recording or when Windows devices cannot be read. With
 nothing live there is no badge, as the sidebar's ring is grey. The badge is the ring glyph whole
 (a state, not a level: it never follows the meter, so the taskbar is not redrawn every tick) on

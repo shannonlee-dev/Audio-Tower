@@ -25,20 +25,19 @@ PAIRS = [
     ("추가 증폭할 수 있는 앱은 볼륨 엔진이 정하고, Audio Tower에서 넣을 수 없습니다.",
      "소리를 내는 앱은 모두 추가 증폭할 수 있습니다."),
     ("Windows 음량", "앱 음량"),
-    # 녹화 소리: macOS' own screen recording (⇧⌘5) in place of Xbox Game Bar. It records the
+    # 녹화 소리: macOS' own screen recording (⇧⌘5) in place of Windows' (Win+G). It records the
     # microphone picked in its 옵션 menu, so sound reaches a video through the virtual mic.
-    ("Xbox Game Bar 녹화를 준비합니다. Game Bar에서 고른 것과 같게 맞추면 아래에 녹화될 소리를 보여 줍니다.",
+    ("Win+G로 연 녹화 설정과 위 조건을 같게 맞추면 아래에 녹화될 소리를 보여 줍니다.",
      "macOS 화면 기록(⇧⌘5)을 준비합니다. 화면 기록은 옵션에서 고른 마이크의 소리를 담으므로, "
      "앱 소리는 가상 마이크(BlackHole)로 보내야 영상에 들어갑니다."),
     ("10초 시험 녹화 후 Win + G 갤러리에서 실제 소리를 확인하세요.",
      "10초 시험 녹화 후 저장된 영상에서 실제 소리를 확인하세요."),
-    ("Windows 설정 → 게임 → 캡처를 직접 여세요.", "⇧⌘5를 눌러 화면 기록을 직접 여세요."),
+    ("Win+G에서 확인", "화면 기록 옵션에서 확인"),
+    ("Windows 설정에서 ‘캡처’를 검색해 여세요.", "⇧⌘5를 눌러 화면 기록을 직접 여세요."),
+    ("녹화 소리와 마이크", "화면 기록이 담는 마이크"),
+    ("녹화 입력이 CABLE Output인지", "화면 기록 옵션의 마이크가 BlackHole인지"),
     ("Windows 캡처 설정", "화면 기록 열기"),
     ("Windows 캡처", "macOS 화면 기록"),
-    ("Game Bar가 담는 소리와 마이크", "화면 기록이 담는 마이크"),
-    ("Game Bar 입력", "화면 기록 옵션의 마이크"),
-    ("Xbox Game Bar", "macOS 화면 기록"),
-    ("Game Bar", "화면 기록 옵션"),
     # The system and its settings.
     ("Windows 설정 → 시스템 → 소리를 직접 여세요.", "시스템 설정 → 사운드를 직접 여세요."),
     ("Windows 소리 설정", "macOS 사운드 설정"),

@@ -330,7 +330,7 @@ class ElidedTests(unittest.TestCase):
         self.assertEqual((label.text(), label.toolTip()), ("스피커", ""))
 
     def test_a_list_too_long_is_summed_up_instead_of_cut(self):
-        whole = "내 목소리, Chrome, Spotify, Discord"
+        whole = "내 목소리, Chrome, Spotify, Teams"
         label = self.label(whole)
         label.configure(brief="앱 3개")
         self.assertEqual((label.text(), label.toolTip()), ("앱 3개", whole))

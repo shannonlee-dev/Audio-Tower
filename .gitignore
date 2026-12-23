@@ -12,3 +12,7 @@ dist/
 !AudioTower-mac.spec
 /audio_tower/tune/libta_tune.dylib
 /audio_tower/platforms/macos/libat_audio.dylib
+
+# impeccable-loop work artifacts (checkpoints, screenshots)
+/.impeccable/loop/checkpoints/
+/.impeccable/loop/shots/

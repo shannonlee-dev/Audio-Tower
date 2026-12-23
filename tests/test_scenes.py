@@ -16,7 +16,7 @@ from audio_tower.core import scenes as model
 from audio_tower.core.scenes import Scene, Setup
 from audio_tower.ui import scenes
 
-GAME = Setup(mic="MiniFuse 1 마이크", voice="both", local="헤드폰(MiniFuse 1)", share=True,
+SESSION = Setup(mic="MiniFuse 1 마이크", voice="both", local="헤드폰(MiniFuse 1)", share=True,
              record=("game", "cable", "separate"))
 COVER = Setup(mic="MiniFuse 1 마이크", voice="local", local="헤드폰(MiniFuse 1)",
               mirror="JBL Tour Pro 3", record=("none", "off", "unknown"))
@@ -24,22 +24,22 @@ COVER = Setup(mic="MiniFuse 1 마이크", voice="local", local="헤드폰(MiniFu
 
 class ModelTests(unittest.TestCase):
     def test_names_are_one_line_unique_and_short(self):
-        self.assertEqual(model.clean("  게임 \n 밤 "), "게임 밤")
+        self.assertEqual(model.clean("  합창 \n 밤 "), "합창 밤")
         self.assertEqual(model.name_problem("", []), "이름을 입력하세요.")
         self.assertEqual(model.name_problem("   ", []), "이름을 입력하세요.")
         self.assertIn("20자", model.name_problem("가" * 21, []))
         self.assertEqual(model.name_problem("가" * 20, []), "")
-        self.assertIn("같은 이름", model.name_problem("Game", ["game"]))
-        self.assertIn("같은 이름", model.name_problem(" 게임 ", ["게임"]))
+        self.assertIn("같은 이름", model.name_problem("Session", ["session"]))
+        self.assertIn("같은 이름", model.name_problem(" 합창 ", ["합창"]))
         # A scene being renamed may keep its name or change its case only.
-        self.assertEqual(model.name_problem("GAME", ["game"], keep="game"), "")
-        self.assertIn("같은 이름", model.name_problem("커버", ["game", "커버"], keep="game"))
+        self.assertEqual(model.name_problem("SESSION", ["session"], keep="session"), "")
+        self.assertIn("같은 이름", model.name_problem("커버", ["session", "커버"], keep="session"))
 
     def test_four_slots_have_shortcuts(self):
         self.assertEqual([model.shortcut(i) for i in range(6)],
                          ["", "Ctrl+Shift+1", "Ctrl+Shift+2", "Ctrl+Shift+3", "Ctrl+Shift+4", ""])
         # The menu's order: the numbered ones by number, then the rest as they were saved.
-        loose = [Scene("c", GAME), Scene("b", GAME, 3), Scene("a", GAME, 1), Scene("d", GAME)]
+        loose = [Scene("c", SESSION), Scene("b", SESSION, 3), Scene("a", SESSION, 1), Scene("d", SESSION)]
         self.assertEqual([s.name for s in model.ordered(loose)], ["a", "b", "c", "d"])
 
     def test_voice_routes_go_line_by_line_as_clicks(self):
@@ -63,9 +63,9 @@ class ModelTests(unittest.TestCase):
                 self.assertLessEqual(len(walk(start, target)), 3)
 
     def test_left_out_parts(self):
-        self.assertEqual(GAME.without("local").voice, "cable")
-        self.assertEqual(GAME.without("cable").voice, "local")
-        self.assertFalse(GAME.without("cable").share)
+        self.assertEqual(SESSION.without("local").voice, "cable")
+        self.assertEqual(SESSION.without("cable").voice, "local")
+        self.assertFalse(SESSION.without("cable").share)
         self.assertEqual(COVER.without("local").voice, "off")
         self.assertEqual(COVER.without("local").mirror, "")
         self.assertEqual(COVER.without("mirror").mirror, "")
@@ -74,29 +74,29 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(Setup(voice="local", mirror="X", share=True).without().mirror, "")
 
     def test_round_trip_and_a_hand_edited_file(self):
-        saved = [Scene("게임", GAME, 1), Scene("커버 녹음", COVER, 3), Scene("밤", COVER)]
+        saved = [Scene("합창", SESSION, 1), Scene("커버 녹음", COVER, 3), Scene("밤", COVER)]
         data = json.loads(json.dumps(model.to_data(saved)))
         self.assertEqual(model.from_data(data), saved)
         self.assertFalse(model.unslotted(data))
         self.assertNotIn("tune", json.dumps(data))  # no tune is ever stored
-        broken = data + ["x", {"name": "게임"}, {"name": "가" * 30}, {"name": ""},
+        broken = data + ["x", {"name": "합창"}, {"name": "가" * 30}, {"name": ""},
                          {"name": "새 장면", "voice": "loud", "share": "yes", "record": {"audio": 3}},
                          {"name": "같은 번호", "slot": 1}, {"name": "큰 번호", "slot": 9},
                          {"name": "글자 번호", "slot": "2"}]
         loaded = model.from_data(broken)
         # Numbered first; a slot taken, out of range or not a number leaves it with none.
         self.assertEqual([(s.name, s.slot) for s in loaded],
-                         [("게임", 1), ("커버 녹음", 3), ("밤", 0), ("새 장면", 0), ("같은 번호", 0),
+                         [("합창", 1), ("커버 녹음", 3), ("밤", 0), ("새 장면", 0), ("같은 번호", 0),
                           ("큰 번호", 0), ("글자 번호", 0)])
         self.assertEqual(loaded[3].setup, Setup())
         self.assertEqual(model.from_data({"scenes": 1}), [])
 
     def test_a_file_from_before_the_slots_keeps_every_scene(self):
-        old = [{"name": n, "voice": "local"} for n in ("게임", "커버", "방송", "연습", "밤", "아침")]
+        old = [{"name": n, "voice": "local"} for n in ("합창", "커버", "방송", "연습", "밤", "아침")]
         self.assertTrue(model.unslotted(old))
         loaded = model.from_data(old)
         self.assertEqual([(s.name, s.slot) for s in loaded],
-                         [("게임", 1), ("커버", 2), ("방송", 3), ("연습", 4), ("밤", 0), ("아침", 0)])
+                         [("합창", 1), ("커버", 2), ("방송", 3), ("연습", 4), ("밤", 0), ("아침", 0)])
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "song-settings.json"
             path.write_text(json.dumps({"mix": False, "scenes": old}), encoding="utf-8")
@@ -105,7 +105,7 @@ class ModelTests(unittest.TestCase):
             # Written back once with the slots, the other settings kept.
             stored = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual([(s["name"], s["slot"]) for s in stored["scenes"]],
-                             [("게임", 1), ("커버", 2), ("방송", 3), ("연습", 4), ("밤", 0), ("아침", 0)])
+                             [("합창", 1), ("커버", 2), ("방송", 3), ("연습", 4), ("밤", 0), ("아침", 0)])
             self.assertFalse(stored["mix"])
             self.assertEqual(scenes.SceneBook(path).scenes, book.scenes)
 
@@ -114,9 +114,9 @@ class ModelTests(unittest.TestCase):
             path = Path(folder) / "song-settings.json"
             self.assertEqual(config.load_scenes(path), [])
             config.save_mix(path, False)
-            config.save_scenes(path, model.to_data([Scene("게임", GAME, 1)]))
+            config.save_scenes(path, model.to_data([Scene("합창", SESSION, 1)]))
             self.assertFalse(config.load_mix(path))
-            self.assertEqual(model.from_data(config.load_scenes(path)), [Scene("게임", GAME, 1)])
+            self.assertEqual(model.from_data(config.load_scenes(path)), [Scene("합창", SESSION, 1)])
             path.write_text('{"scenes": "no"}', encoding="utf-8")
             self.assertEqual(config.load_scenes(path), [])
 
@@ -251,13 +251,13 @@ class RecallTests(unittest.TestCase):
     def test_capture_and_recall_round_trip_in_click_order(self):
         d = desk()
         before = self.tune(d)
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertEqual(outcome, scenes.Outcome())
-        self.assertEqual(scenes.capture(d), GAME)
+        self.assertEqual(scenes.capture(d), SESSION)
         self.assertEqual(d.calls, [("mic", "MiniFuse 1 마이크 (기본)"), ("edge", "local"),
                                    ("edge", "virtual"), ("release",), ("share", True),
                                    ("record", ("game", "cable", "separate"))])
-        # From the game to the cover: the share off first (it frees the second output),
+        # From the session to the cover: the share off first (it frees the second output),
         # then local only, then 동시 듣기, then 녹화 소리.
         d.calls.clear()
         self.assertEqual(scenes.recall(d, COVER), scenes.Outcome())
@@ -281,10 +281,10 @@ class RecallTests(unittest.TestCase):
         text = scenes.recalled_text(outcome)
         self.assertEqual(text, "JBL Tour Pro 3 빼고 불러왔습니다.")
         # My voice is never moved to a device the scene does not name: with its device gone,
-        # the game sends only to the virtual mic.
+        # the session sends only to the virtual mic.
         d = FakeDesk(outputs=("JBL Tour Pro 3", "CABLE Input(VB-Audio Virtual Cable)"))
         d.sync()
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertEqual(outcome.gone, ("헤드폰(MiniFuse 1)",))
         self.assertEqual(scenes.capture(d).voice, "cable")
         self.assertTrue(d.stereo.active)
@@ -293,12 +293,12 @@ class RecallTests(unittest.TestCase):
     def test_a_missing_mic_or_cable(self):
         d = FakeDesk(mics=("노트북 마이크",))
         d.sync()
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertEqual(outcome.gone, ("MiniFuse 1 마이크",))
         self.assertEqual(scenes.capture(d).voice, "both")  # the rest still applies
         d = FakeDesk(outputs=("헤드폰(MiniFuse 1)", "JBL Tour Pro 3"))
         d.sync()
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertEqual(outcome.gone, ("가상 마이크",))
         self.assertEqual((scenes.capture(d).voice, d.stereo.active), ("local", False))
         self.assertEqual(scenes.recalled_text(outcome), "가상 마이크 빼고 불러왔습니다.")
@@ -306,7 +306,7 @@ class RecallTests(unittest.TestCase):
     def test_a_click_that_cannot_run_is_named(self):
         d = desk()
         d.toggle_share = lambda: d.calls.append(("share", "failed"))  # its own alert says why
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertEqual(outcome.failed, ("share",))
         self.assertEqual(scenes.recalled_text(outcome), "Chrome 공유를 바꾸지 못하고 나머지를 불러왔습니다.")
         # Where the whole does not fit beside the status, the point first: 만 keeps that the
@@ -322,7 +322,7 @@ class RecallTests(unittest.TestCase):
     def test_key_finding_stops_for_the_share_and_says_so(self):
         d = desk()
         d.listening = True
-        outcome = scenes.recall(d, GAME)
+        outcome = scenes.recall(d, SESSION)
         self.assertTrue(outcome.keyfind)
         self.assertLess(d.calls.index(("release",)), d.calls.index(("share", True)))
         self.assertEqual(scenes.recalled_text(outcome), "Chrome 공유를 켜려고 키 찾기 분석을 멈췄습니다.")
@@ -340,38 +340,38 @@ class RecallTests(unittest.TestCase):
             d = desk()
             self.assertEqual(book.state(d), ("", False))
             self.assertEqual(book.recall_slot(d, 1), "Ctrl+Shift+1에 저장된 장면이 없습니다.")
-            self.assertEqual(book.add(" 게임 ", GAME), "")
+            self.assertEqual(book.add(" 합창 ", SESSION), "")
             self.assertEqual(book.add("커버 녹음", COVER), "")
             with self.assertRaises(ValueError):
-                book.add("게임", COVER)
+                book.add("합창", COVER)
             for name in ("셋", "넷", "다섯"):
                 book.add(name, Setup())
-            self.assertEqual(book.names(), ["게임", "커버 녹음", "셋", "넷", "다섯"])
+            self.assertEqual(book.names(), ["합창", "커버 녹음", "셋", "넷", "다섯"])
             self.assertEqual(scenes.SceneBook(path).names(), book.names())  # stored in order
             self.assertEqual(book.state(d), ("다섯", False))
             self.assertEqual(book.recall_slot(d, 1), "")
-            self.assertEqual(book.state(d), ("게임", True))
+            self.assertEqual(book.state(d), ("합창", True))
             d.picks = ("all", "cable", "separate")  # changed by hand on 녹화 소리
-            self.assertEqual(book.state(d), ("게임", False))
+            self.assertEqual(book.state(d), ("합창", False))
             d.app.state = "recording"
             d.calls.clear()
             self.assertEqual(book.recall(d, "커버 녹음"), "녹음 중이라 ‘커버 녹음’을 불러오지 않았습니다.")
             self.assertEqual(d.calls, [])
-            self.assertEqual(book.state(d), ("게임", False))
+            self.assertEqual(book.state(d), ("합창", False))
             d.app.state = "idle"
-            book.rename("게임", "게임 밤")
-            self.assertEqual(book.state(d), ("게임 밤", False))
-            book.overwrite("게임 밤", scenes.capture(d))
-            self.assertEqual(book.state(d), ("게임 밤", True))
-            book.delete("게임 밤")
+            book.rename("합창", "합창 밤")
+            self.assertEqual(book.state(d), ("합창 밤", False))
+            book.overwrite("합창 밤", scenes.capture(d))
+            self.assertEqual(book.state(d), ("합창 밤", True))
+            book.delete("합창 밤")
             self.assertEqual(book.state(d), ("", False))
             self.assertEqual(scenes.SceneBook(path).names(), ["커버 녹음", "셋", "넷", "다섯"])
             # Its slot stays empty: the others keep their numbers.
             self.assertEqual([s.slot for s in scenes.SceneBook(path).scenes], [2, 3, 4, 0])
             # A file that cannot be written keeps the scenes for this run and says so.
             stuck = scenes.SceneBook(Path(folder))  # a folder, not a file
-            self.assertEqual(stuck.add("게임", GAME), scenes.UNSAVED)
-            self.assertEqual(stuck.names(), ["게임"])
+            self.assertEqual(stuck.add("합창", SESSION), scenes.UNSAVED)
+            self.assertEqual(stuck.names(), ["합창"])
 
     def test_a_partial_recall_is_its_own_state_not_a_change_by_hand(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -416,20 +416,20 @@ class RecallTests(unittest.TestCase):
     def test_a_recall_can_be_taken_back_until_something_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             book = scenes.SceneBook(Path(folder) / "song-settings.json")
-            book.add("게임", GAME)
+            book.add("합창", SESSION)
             book.add("커버 녹음", COVER)
             d = desk()
             start = scenes.capture(d)
-            book.recall(d, "게임")
-            self.assertEqual(book.undoable(d), "게임")
+            book.recall(d, "합창")
+            self.assertEqual(book.undoable(d), "합창")
             book.recall(d, "커버 녹음")
             self.assertEqual(book.undoable(d), "커버 녹음")
             d.calls.clear()
             self.assertEqual(book.take_back(d), "")
-            # Through the same clicks, back to the game, which is the active scene again.
-            self.assertEqual(scenes.capture(d), GAME)
+            # Through the same clicks, back to the session, which is the active scene again.
+            self.assertEqual(scenes.capture(d), SESSION)
             self.assertIn(("share", True), d.calls)
-            self.assertEqual(book.state(d), ("게임", True))
+            self.assertEqual(book.state(d), ("합창", True))
             self.assertEqual(book.undoable(d), "")  # once
             # A change by hand ends it for good, even when it is put back.
             book.recall(d, "커버 녹음")
@@ -439,22 +439,22 @@ class RecallTests(unittest.TestCase):
             d.picks = picks
             self.assertEqual(book.undoable(d), "")
             # Never during a take; and a recall that changed nothing has nothing to take back.
-            book.recall(d, "게임")
+            book.recall(d, "합창")
             d.app.state = "recording"
             self.assertEqual(book.take_back(d), "녹음 중이라 되돌리지 않았습니다.")
-            self.assertEqual(scenes.capture(d), GAME)
+            self.assertEqual(scenes.capture(d), SESSION)
             d.app.state = "idle"
-            book.recall(d, "게임")
+            book.recall(d, "합창")
             self.assertEqual(book.undoable(d), "")
             # From nothing recalled: back to no scene at all.
             d = desk()
             book.active = ""
-            book.recall(d, "게임")
+            book.recall(d, "합창")
             book.take_back(d)
             self.assertEqual((scenes.capture(d), book.state(d)), (start, ("", False)))
             # Taking back to a device gone since leaves it out and says so.
             book.recall(d, "커버 녹음")
-            book.recall(d, "게임")
+            book.recall(d, "합창")
             d.app.outputs = [o for o in d.app.outputs if o[1] != "JBL Tour Pro 3"]
             self.assertEqual(book.take_back(d),
                              "JBL Tour Pro 3 빼고 되돌렸습니다.")
@@ -504,14 +504,14 @@ class RecallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "song-settings.json"
             book = scenes.SceneBook(path)
-            for name in ("게임", "커버 녹음", "셋", "넷", "다섯"):
+            for name in ("합창", "커버 녹음", "셋", "넷", "다섯"):
                 book.add(name, Setup())
             self.assertEqual([(s.name, s.slot) for s in book.scenes],
-                             [("게임", 1), ("커버 녹음", 2), ("셋", 3), ("넷", 4), ("다섯", 0)])
+                             [("합창", 1), ("커버 녹음", 2), ("셋", 3), ("넷", 4), ("다섯", 0)])
             self.assertEqual(book.free_slot(), 0)
             # Deleting the second: no other scene changes number; its slot stays empty.
             book.delete("커버 녹음")
-            self.assertEqual([s.name if s else None for s in book.slots()], ["게임", None, "셋", "넷"])
+            self.assertEqual([s.name if s else None for s in book.slots()], ["합창", None, "셋", "넷"])
             self.assertEqual(book.in_slot(2), "")
             d = desk()
             self.assertEqual(book.recall_slot(d, 2), "Ctrl+Shift+2에 저장된 장면이 없습니다.")
@@ -519,18 +519,18 @@ class RecallTests(unittest.TestCase):
             self.assertEqual(book.active, "셋")
             # A scene with no number does not move up into it by itself.
             self.assertEqual([(s.name, s.slot) for s in scenes.SceneBook(path).scenes],
-                             [("게임", 1), ("셋", 3), ("넷", 4), ("다섯", 0)])
+                             [("합창", 1), ("셋", 3), ("넷", 4), ("다섯", 0)])
             # A new scene takes the first empty slot.
             self.assertEqual(book.free_slot(), 2)
             book.add("여섯", Setup())
             self.assertEqual(book.in_slot(2), "여섯")
             book.add("일곱", Setup())
             self.assertEqual(book.scene("일곱").slot, 0)
-            self.assertEqual(book.names(), ["게임", "여섯", "셋", "넷", "다섯", "일곱"])
+            self.assertEqual(book.names(), ["합창", "여섯", "셋", "넷", "다섯", "일곱"])
             # New slots from the 단축키 sheet: every scene once.
-            book.arrange(["다섯", None, "게임", "셋"], ["넷", "일곱", "여섯"])
+            book.arrange(["다섯", None, "합창", "셋"], ["넷", "일곱", "여섯"])
             self.assertEqual([(s.name, s.slot) for s in scenes.SceneBook(path).scenes],
-                             [("다섯", 1), ("게임", 3), ("셋", 4), ("넷", 0), ("일곱", 0), ("여섯", 0)])
+                             [("다섯", 1), ("합창", 3), ("셋", 4), ("넷", 0), ("일곱", 0), ("여섯", 0)])
             self.assertEqual(book.active, "일곱")  # new slots never change what is active
             with self.assertRaises(ValueError):
                 book.arrange(["다섯", None, None, None], [])
@@ -539,7 +539,7 @@ class RecallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "song-settings.json"
             book = scenes.SceneBook(path)
-            for name, setup in (("게임", GAME), ("커버 녹음", COVER), ("셋", Setup())):
+            for name, setup in (("합창", SESSION), ("커버 녹음", COVER), ("셋", Setup())):
                 book.add(name, setup)
             d = desk()
             book.recall(d, "커버 녹음")
@@ -550,44 +550,44 @@ class RecallTests(unittest.TestCase):
             self.assertEqual(book.removed.kind, "delete")
             self.assertEqual(book.restore(), "")
             self.assertEqual(book.scene("커버 녹음"), kept)  # name, setup and slot
-            self.assertEqual(book.names(), ["게임", "커버 녹음", "셋"])
+            self.assertEqual(book.names(), ["합창", "커버 녹음", "셋"])
             self.assertEqual((book.active, book.undoable(d)), ("커버 녹음", "커버 녹음"))
             self.assertEqual(scenes.SceneBook(path).scenes, book.scenes)
             self.assertIsNone(book.removed)
             self.assertEqual(book.restore(), "")  # once
             # 덮어쓰기: the setup now; 되돌리기 puts the old setup back in the same slot.
-            old = book.scene("게임")
-            book.overwrite("게임", Setup(voice="local"))
-            self.assertEqual(book.scene("게임").setup, Setup(voice="local"))
-            self.assertEqual(book.active, "게임")
+            old = book.scene("합창")
+            book.overwrite("합창", Setup(voice="local"))
+            self.assertEqual(book.scene("합창").setup, Setup(voice="local"))
+            self.assertEqual(book.active, "합창")
             book.restore()
-            self.assertEqual(book.scene("게임"), old)
+            self.assertEqual(book.scene("합창"), old)
             self.assertEqual(book.active, "커버 녹음")
-            self.assertEqual(scenes.SceneBook(path).scene("게임"), old)
+            self.assertEqual(scenes.SceneBook(path).scene("합창"), old)
             # Any other change to the scenes ends the offer, so a name or slot is never taken twice.
             for change in (lambda: book.add("넷", Setup()), lambda: book.rename("셋", "삼"),
                            lambda: book.arrange([s.name if s else None for s in book.slots()],
                                                 [s.name for s in book.scenes if not s.slot])):
-                book.delete("게임")
+                book.delete("합창")
                 change()
                 self.assertIsNone(book.removed)
-                self.assertIsNone(book.scene("게임"))
-                book.add("게임", GAME)
+                self.assertIsNone(book.scene("합창"))
+                book.add("합창", SESSION)
 
     def test_a_scene_says_what_it_would_change_now(self):
         d = desk()
-        scenes.recall(d, GAME)
-        # The game scene itself: nothing would change.
-        self.assertEqual(scenes.would_change(d, GAME), [])
-        # The cover from the game: my voice leaves the virtual mic (who hears it there is
+        scenes.recall(d, SESSION)
+        # The session itself: nothing would change.
+        self.assertEqual(scenes.would_change(d, SESSION), [])
+        # The cover from the session: my voice leaves the virtual mic (who hears it there is
         # named, and it leads, in yellow), the share goes off, 동시 듣기 comes in, 녹화 소리.
-        rows = scenes.would_change(d, COVER, receivers=["Discord"])
-        self.assertEqual(rows[0], ("Discord로 가는 목소리 꺼짐", True))
+        rows = scenes.would_change(d, COVER, receivers=["Teams"])
+        self.assertEqual(rows[0], ("Teams로 가는 목소리 꺼짐", True))
         words = [w for w, _ in rows]
         self.assertIn("Chrome 공유 꺼짐", words)
         self.assertIn("동시 듣기 JBL Tour Pro 3으로", words)
         self.assertIn("녹음할 오디오: 없음", words)
-        self.assertNotIn("내 목소리 듣기 켜짐", words)  # heard already in the game
+        self.assertNotIn("내 목소리 듣기 켜짐", words)  # heard already in the session
         self.assertFalse(any(risky for w, risky in rows[1:]))
         # A device that is not connected is said, in yellow, as the part left out.
         d = FakeDesk(outputs=("헤드폰(MiniFuse 1)", "CABLE Input(VB-Audio Virtual Cable)"))
@@ -603,27 +603,27 @@ class RecallTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         book = scenes.SceneBook(Path(folder.name) / "song-settings.json")
-        scenes.recall(d, GAME)
-        book.add("게임", scenes.capture(d))
+        scenes.recall(d, SESSION)
+        book.add("합창", scenes.capture(d))
         self.assertEqual(book.drift(d), [])
         d.toggle_share()
         d.set_record(("all", "cable", "separate"))
         self.assertEqual(book.drift(d), ["Chrome 공유: 장면은 켜짐, 지금 꺼짐",
-                                         "녹음할 오디오: 장면은 게임, 지금 모두"])
+                                         "녹음할 오디오: 장면은 선택한 앱만, 지금 모두"])
 
     def test_described_in_the_owners_words(self):
         rows = dict(scenes.describe(COVER))
         self.assertEqual(rows["듣는 장치"], "헤드폰(MiniFuse 1), 동시 듣기 JBL Tour Pro 3")
         self.assertEqual(rows["녹화 소리"], "없음 (무음 영상)")
-        self.assertEqual(dict(scenes.describe(GAME))["내 목소리"], "듣고 가상 마이크로 보내기")
-        for _, words in scenes.describe(GAME):
+        self.assertEqual(dict(scenes.describe(SESSION))["내 목소리"], "듣고 가상 마이크로 보내기")
+        for _, words in scenes.describe(SESSION):
             self.assertNotIn("·", words)
         # The mic is not off when the voice only goes nowhere; the 녹화 소리 parts keep the
         # page's own names.
         quiet = Setup(mic="MiniFuse 1 마이크", voice="off", record=("game", "off", "unknown"))
         rows = dict(scenes.describe(quiet))
         self.assertEqual(rows["내 목소리"], "듣지도 보내지도 않음")
-        self.assertEqual(rows["녹화 소리"], "게임, 녹화 마이크 꺼짐, 팀원 목소리 출처 모름")
+        self.assertEqual(rows["녹화 소리"], "선택한 앱만, 녹화 마이크 꺼짐, 상대방 목소리 출처 모름")
 
 
 class AppOutputTests(unittest.TestCase):
@@ -643,7 +643,7 @@ class AppOutputTests(unittest.TestCase):
         d = desk()
         d.default = self.PHONES
         self.assertEqual(scenes.capture(d).app_output, self.PHONES)
-        saved = [Scene("게임", replace_setup(GAME, app_output=self.JBL), 1)]
+        saved = [Scene("합창", replace_setup(SESSION, app_output=self.JBL), 1)]
         data = json.loads(json.dumps(model.to_data(saved)))
         self.assertEqual(data[0]["app_output"], self.JBL)
         self.assertEqual(model.from_data(data), saved)
@@ -657,9 +657,9 @@ class AppOutputTests(unittest.TestCase):
     def test_recalled_after_my_voice_and_before_the_share(self):
         d = desk()
         d.default = self.PHONES
-        game = replace_setup(GAME, app_output=self.JBL)
-        self.assertEqual(scenes.recall(d, game), scenes.Outcome())
-        self.assertEqual(scenes.capture(d), game)
+        session = replace_setup(SESSION, app_output=self.JBL)
+        self.assertEqual(scenes.recall(d, session), scenes.Outcome())
+        self.assertEqual(scenes.capture(d), session)
         self.assertEqual(d.calls, [("mic", "MiniFuse 1 마이크 (기본)"), ("edge", "local"),
                                    ("edge", "virtual"), ("default", self.JBL), ("release",),
                                    ("share", True), ("record", ("game", "cable", "separate"))])
@@ -668,7 +668,7 @@ class AppOutputTests(unittest.TestCase):
                          ("헤드폰(MiniFuse 1) (마이크와 같은 장치)", "both"))
         # Already there: no click.
         d.calls.clear()
-        scenes.recall(d, game)
+        scenes.recall(d, session)
         self.assertEqual(d.calls, [])
         # 동시 듣기 on the device that becomes the default comes in before it.
         d.calls.clear()
@@ -693,27 +693,27 @@ class AppOutputTests(unittest.TestCase):
 
     def test_a_missing_device_is_left_out_and_set_once_it_is_back(self):
         book = self.book()
-        game = replace_setup(GAME, app_output=self.JBL)
-        book.add("게임", game)
+        session = replace_setup(SESSION, app_output=self.JBL)
+        book.add("합창", session)
         d = FakeDesk(outputs=(self.PHONES, "CABLE Input(VB-Audio Virtual Cable)"))
         d.sync()
         d.default = self.PHONES
-        self.assertEqual(book.recall(d, "게임"), "JBL Tour Pro 3 빼고 불러왔습니다.")
+        self.assertEqual(book.recall(d, "합창"), "JBL Tour Pro 3 빼고 불러왔습니다.")
         self.assertNotIn("default", [c[0] for c in d.calls])
         self.assertEqual(d.default, self.PHONES)
         now = scenes.capture(d)
         self.assertEqual((now.voice, now.share), ("both", True))  # the rest came in
-        self.assertEqual(book.state(d), ("게임", True))
+        self.assertEqual(book.state(d), ("합창", True))
         self.assertEqual(book.missing(d), [(self.JBL, False)])
-        self.assertIn(("JBL Tour Pro 3이 없어 일부 빠짐", True), scenes.would_change(d, game))
+        self.assertIn(("JBL Tour Pro 3이 없어 일부 빠짐", True), scenes.would_change(d, session))
         # Back: finished by itself, only 앱 소리 출력 left to set.
         d.app.outputs.append((2, self.JBL))
         self.assertEqual(book.missing(d), [(self.JBL, True)])
         d.calls.clear()
         done = book.finish(d)
-        self.assertEqual(done.text, "JBL Tour Pro 3이 연결되어 ‘게임’을 마저 불러왔습니다.")
+        self.assertEqual(done.text, "JBL Tour Pro 3이 연결되어 ‘합창’을 마저 불러왔습니다.")
         self.assertEqual(d.calls, [("default", self.JBL)])
-        self.assertEqual((scenes.capture(d), book.partial), (game, None))
+        self.assertEqual((scenes.capture(d), book.partial), (session, None))
         # My device and 앱 소리 출력 on one missing device: named once.
         both = replace_setup(COVER, local=self.JBL, mirror="", app_output=self.JBL)
         book.add("JBL", both)
@@ -754,13 +754,13 @@ class AppOutputTests(unittest.TestCase):
 
     def test_taken_back_to_the_default_output_before(self):
         book = self.book()
-        book.add("게임", replace_setup(GAME, app_output=self.JBL))
+        book.add("합창", replace_setup(SESSION, app_output=self.JBL))
         d = desk()
         d.default = self.PHONES
         start = scenes.capture(d)
         book.active = ""
-        book.recall(d, "게임")
-        self.assertEqual((d.default, book.undoable(d)), (self.JBL, "게임"))
+        book.recall(d, "합창")
+        self.assertEqual((d.default, book.undoable(d)), (self.JBL, "합창"))
         d.calls.clear()
         self.assertEqual(book.take_back(d), "")
         self.assertEqual((scenes.capture(d), d.default), (start, self.PHONES))
@@ -780,22 +780,22 @@ class AppOutputTests(unittest.TestCase):
         book = self.book()
         d = desk()
         d.default = self.JBL
-        scenes.recall(d, GAME)
-        book.add("게임", scenes.capture(d))
-        self.assertEqual(book.scene("게임").setup.app_output, self.JBL)
+        scenes.recall(d, SESSION)
+        book.add("합창", scenes.capture(d))
+        self.assertEqual(book.scene("합창").setup.app_output, self.JBL)
         d.make_default(self.PHONES)
-        self.assertEqual(book.state(d), ("게임", False))
+        self.assertEqual(book.state(d), ("합창", False))
         self.assertEqual(book.drift(d), ["앱 소리: 장면은 JBL Tour Pro 3, 지금 헤드폰(MiniFuse 1)"])
         # Going back would set it: said in the owner's words, after what my voice does.
-        self.assertEqual(scenes.would_change(d, book.scene("게임").setup), [("앱 소리: JBL Tour Pro 3", False)])
-        rows = scenes.would_change(d, replace_setup(COVER, app_output=self.JBL), receivers=["Discord"])
+        self.assertEqual(scenes.would_change(d, book.scene("합창").setup), [("앱 소리: JBL Tour Pro 3", False)])
+        rows = scenes.would_change(d, replace_setup(COVER, app_output=self.JBL), receivers=["Teams"])
         words = [w for w, _ in rows]
-        self.assertEqual(rows[0], ("Discord로 가는 목소리 꺼짐", True))
+        self.assertEqual(rows[0], ("Teams로 가는 목소리 꺼짐", True))
         self.assertLess(words.index("동시 듣기 JBL Tour Pro 3으로"), words.index("앱 소리: JBL Tour Pro 3"))
         self.assertLess(words.index("앱 소리: JBL Tour Pro 3"), words.index("녹음할 오디오: 없음"))
         # Put back by hand: the scene again.
         d.make_default(self.JBL)
-        self.assertEqual((book.state(d), book.drift(d)), (("게임", True), []))
+        self.assertEqual((book.state(d), book.drift(d)), (("합창", True), []))
 
 
 try:
@@ -886,14 +886,14 @@ class ConsoleSceneTests(unittest.TestCase):
         sheet.field.setText("가" * 30)
         self.assertEqual(sheet.field.text(), "가" * 20)
         self.dispose(sheet)
-        self.assertEqual(self.save(desk, "게임"), (True, ""))
-        self.assertEqual(desk.scene_button.words(), "게임")
-        self.assertEqual(self.save(desk, "  게임 "), (False, "같은 이름의 장면이 있습니다. 다른 이름을 쓰세요."))
+        self.assertEqual(self.save(desk, "합창"), (True, ""))
+        self.assertEqual(desk.scene_button.words(), "합창")
+        self.assertEqual(self.save(desk, "  합창 "), (False, "같은 이름의 장면이 있습니다. 다른 이름을 쓰세요."))
         for name in ("커버 녹음", "셋", "넷", "아주 긴 이름의 다섯 번째 장면이에요 정말로"):
             self.assertEqual(self.save(desk, name)[0], True)
         self.assertEqual(desk.scenes.names()[-1], "아주 긴 이름의 다섯 번째 장면이에요")  # 20 characters
         texts = self.texts(desk.fill_scene_menu())
-        self.assertEqual(texts[:5], ["게임\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2", "셋\tCtrl+Shift+3",
+        self.assertEqual(texts[:5], ["합창\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2", "셋\tCtrl+Shift+3",
                                      "넷\tCtrl+Shift+4", "아주 긴 이름의 다섯 번째 장면이에요"])
         self.assertEqual(texts[5:], ["현재 상태를 장면으로 저장…", "현재 상태로 덮어쓰기", "이름 바꾸기",
                                      "삭제", "단축키 바꾸기…"])
@@ -905,14 +905,14 @@ class ConsoleSceneTests(unittest.TestCase):
         desk.render()
         self.assertTrue(desk.scene_button.changed)
         self.assertTrue(desk.scene_button.words().endswith("에서 바뀜"))
-        self.assertIn("녹음할 오디오: 장면은 게임, 지금 모두", desk.scene_button.toolTip())
+        self.assertIn("녹음할 오디오: 장면은 선택한 앱만, 지금 모두", desk.scene_button.toolTip())
         # The menu puts going back and overwriting first; each scene row says what it would
         # change now (the active one: what changed by hand).
         texts = self.texts(desk.fill_scene_menu())
         last = "아주 긴 이름의 다섯 번째 장면이에요"
         self.assertEqual(texts[:2], [f"‘{last}’로 돌아가기", f"현재 상태로 ‘{last}’ 덮어쓰기"])
         back = desk.scene_menu.actions()[0]
-        self.assertIn("녹음할 오디오: 게임", back.toolTip())
+        self.assertIn("녹음할 오디오: 선택한 앱만", back.toolTip())
         row = next(a for a in desk.scene_menu.actions() if a.text() == last)
         self.assertEqual(row.toolTip(), back.toolTip())
         # It would do just what going back does: its line says so instead of the list again.
@@ -934,7 +934,7 @@ class ConsoleSceneTests(unittest.TestCase):
         QTest.keyClick(self.root, Qt.Key.Key_Exclam,
                        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
         self.pump()
-        self.assertEqual(desk.scenes.active, "게임")
+        self.assertEqual(desk.scenes.active, "합창")
         # The tune never moves with a scene.
         app.autotune_version, app.autotune_key = 5, (4, True)
         QTest.keyClick(self.root, Qt.Key.Key_2,
@@ -955,7 +955,7 @@ class ConsoleSceneTests(unittest.TestCase):
         desk.delete_scene("셋")
         desk.clear_scene_undo()
         texts = [t for t in self.texts(desk.fill_scene_menu()) if not t.endswith("되돌리기")]
-        self.assertEqual(texts[:5], ["게임\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2",
+        self.assertEqual(texts[:5], ["합창\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2",
                                      "비어 있음\tCtrl+Shift+3", "넷\tCtrl+Shift+4", last])
         empty = next(a for a in desk.scene_menu.actions() if a.text().startswith("비어 있음"))
         self.assertFalse(empty.isEnabled())
@@ -978,33 +978,33 @@ class ConsoleSceneTests(unittest.TestCase):
         for name in ("넷", last, "셋 다시"):
             desk.scenes.delete(name)
         self.assertEqual(self.texts(desk.fill_scene_menu())[:2],
-                         ["게임\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2"])
+                         ["합창\tCtrl+Shift+1", "커버 녹음\tCtrl+Shift+2"])
         self.assertFalse(any(t.startswith("비어 있음") for t in self.texts(desk.scene_menu)))
         # During a take a scene is refused, and the menu says why.
         app.state = "recording"
         desk.scene_key(1)
-        self.assertEqual(desk.toolbar.note.full(), "녹음 중이라 ‘게임’을 불러오지 않았습니다.")
+        self.assertEqual(desk.toolbar.note.full(), "녹음 중이라 ‘합창’을 불러오지 않았습니다.")
         actions = desk.fill_scene_menu().actions()
         self.assertEqual(actions[0].text(), "녹음 중이라 장면을 불러올 수 없습니다")
         self.assertFalse(any(a.isEnabled() for a in actions if "\t" in a.text()))
         app.state = "idle"
         # Rename through the menu's own list.
         rename = next(a for a in desk.fill_scene_menu().actions() if a.text() == "이름 바꾸기").menu()
-        self.assertEqual([a.text() for a in rename.actions()], ["게임…", "커버 녹음…"])
+        self.assertEqual([a.text() for a in rename.actions()], ["합창…", "커버 녹음…"])
         rename.actions()[0].trigger()
         sheet = next(s for s in desk.root.findChildren(type(sheet)) if s.isVisible())
-        self.assertEqual(sheet.field.text(), "게임")
-        sheet.field.setText("게임 밤")
+        self.assertEqual(sheet.field.text(), "합창")
+        sheet.field.setText("합창 밤")
         sheet.done_button.click()
         self.dispose(sheet)
-        self.assertEqual(desk.scenes.names(), ["게임 밤", "커버 녹음"])
-        self.assertEqual(desk.scenes.in_slot(1), "게임 밤")  # a new name keeps its number
+        self.assertEqual(desk.scenes.names(), ["합창 밤", "커버 녹음"])
+        self.assertEqual(desk.scenes.in_slot(1), "합창 밤")  # a new name keeps its number
         # The F1 sheet lists the keys, and the file keeps the scenes for the next run.
         rows = [key for group in app.shortcut_rows() for key, _ in group]
         self.assertIn("Ctrl+Shift+1~4", rows)
         self.assertIn("장면", rows)
         stored = json.loads(app.config.read_text(encoding="utf-8"))["scenes"]
-        self.assertEqual([(s["name"], s["slot"]) for s in stored], [("게임 밤", 1), ("커버 녹음", 2)])
+        self.assertEqual([(s["name"], s["slot"]) for s in stored], [("합창 밤", 1), ("커버 녹음", 2)])
         self.assertEqual(self.asked, [])  # nothing asked a question
 
     def test_delete_and_overwrite_at_once_with_undo_beside_the_notice(self):
@@ -1014,7 +1014,7 @@ class ConsoleSceneTests(unittest.TestCase):
         from audio_tower.qtui import kit
 
         app, desk = self.start()
-        for name in ("게임", "커버 녹음", "셋"):
+        for name in ("합창", "커버 녹음", "셋"):
             self.save(desk, name)
         undo = desk.scene_undo
         self.assertTrue(undo.isHidden())
@@ -1024,7 +1024,7 @@ class ConsoleSceneTests(unittest.TestCase):
         delete = next(a for a in desk.fill_scene_menu().actions() if a.text() == "삭제").menu()
         delete.actions()[1].trigger()
         self.assertEqual(self.asked, [])
-        self.assertEqual(desk.scenes.names(), ["게임", "셋"])
+        self.assertEqual(desk.scenes.names(), ["합창", "셋"])
         self.assertFalse(undo.isHidden())
         self.assertEqual(desk.toolbar.note.full(), "‘커버 녹음’을 삭제했습니다.")
         self.assertIn(undo, desk.toolbar.findChildren(type(undo)))
@@ -1038,22 +1038,22 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertTrue(undo.isHidden())
         self.assertEqual(desk.toolbar.note.full(), "‘커버 녹음’ 삭제를 되돌렸습니다.")
         stored = json.loads(app.config.read_text(encoding="utf-8"))["scenes"]
-        self.assertEqual([(s["name"], s["slot"]) for s in stored], [("게임", 1), ("커버 녹음", 2), ("셋", 3)])
+        self.assertEqual([(s["name"], s["slot"]) for s in stored], [("합창", 1), ("커버 녹음", 2), ("셋", 3)])
         # 덮어쓰기 at once too; 되돌리기 puts the old setup back.
-        old = desk.scenes.scene("게임")
+        old = desk.scenes.scene("합창")
         desk.set_record(("all", "raw", "same"))
         desk.render()
         over = next(a for a in desk.fill_scene_menu().actions() if a.text() == "현재 상태로 덮어쓰기").menu()
         over.actions()[0].trigger()
         self.assertEqual(self.asked, [])
-        self.assertEqual(desk.scenes.scene("게임").setup.record, ("all", "raw", "same"))
-        self.assertEqual(desk.toolbar.note.full(), "‘게임’을 현재 상태로 덮어썼습니다.")
+        self.assertEqual(desk.scenes.scene("합창").setup.record, ("all", "raw", "same"))
+        self.assertEqual(desk.toolbar.note.full(), "‘합창’을 현재 상태로 덮어썼습니다.")
         self.assertFalse(undo.isHidden())
         # From the keyboard: the keyboard is on 되돌리기, and Space takes it back.
         undo.setFocus(Qt.FocusReason.TabFocusReason)
         QTest.keyClick(undo, Qt.Key.Key_Space)
         self.pump()
-        self.assertEqual(desk.scenes.scene("게임"), old)
+        self.assertEqual(desk.scenes.scene("합창"), old)
         # Chosen from the keyboard (the 장면 button had the keyboard's ring), the keyboard
         # follows to 되돌리기; the offer lasts UNDO_MS, then 되돌리기 and its notice go
         # together and the keyboard comes back to 장면.
@@ -1071,7 +1071,7 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertIsNone(desk.scenes.removed)
         self.assertIsNone(desk.scenes.scene("셋"))
         # Another notice ends an offer (its words would not say what 되돌리기 undoes).
-        desk.delete_scene("게임")
+        desk.delete_scene("합창")
         desk.scene_key(4)
         self.assertTrue(undo.isHidden())
         self.assertEqual(desk.toolbar.note.full(), "Ctrl+Shift+4에 저장된 장면이 없습니다.")
@@ -1083,7 +1083,7 @@ class ConsoleSceneTests(unittest.TestCase):
         from audio_tower.qtui.console import Sheet
 
         app, desk = self.start()
-        for name in ("게임", "커버 녹음", "셋", "넷", "다섯"):
+        for name in ("합창", "커버 녹음", "셋", "넷", "다섯"):
             self.save(desk, name)
         desk.scenes.delete("셋")
         desk.scene_key(2)
@@ -1091,52 +1091,52 @@ class ConsoleSceneTests(unittest.TestCase):
         order.trigger()
         sheet = next(s for s in desk.root.findChildren(Sheet) if s.isVisible())
         rows = sheet.list
-        self.assertEqual(rows.arrangement(), (["게임", "커버 녹음", None, "넷"], ["다섯"]))
+        self.assertEqual(rows.arrangement(), (["합창", "커버 녹음", None, "넷"], ["다섯"]))
         self.assertEqual(rows.currentItem().text(), "커버 녹음")  # the active scene is chosen
         # Up and Down walk the scenes only; Alt+Down trades with the empty slot under it.
         QTest.keyClick(rows, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
-        self.assertEqual(rows.arrangement(), (["게임", None, "커버 녹음", "넷"], ["다섯"]))
+        self.assertEqual(rows.arrangement(), (["합창", None, "커버 녹음", "넷"], ["다섯"]))
         sheet.down_button.click()  # onto 넷's slot: 넷 takes slot 3
-        self.assertEqual(rows.arrangement(), (["게임", None, "넷", "커버 녹음"], ["다섯"]))
+        self.assertEqual(rows.arrangement(), (["합창", None, "넷", "커버 녹음"], ["다섯"]))
         sheet.down_button.click()  # past slot 4: no number; 다섯 takes 4
-        self.assertEqual(rows.arrangement(), (["게임", None, "넷", "다섯"], ["커버 녹음"]))
+        self.assertEqual(rows.arrangement(), (["합창", None, "넷", "다섯"], ["커버 녹음"]))
         self.assertFalse(sheet.down_button.isEnabled())  # the last place
         self.assertTrue(sheet.up_button.isEnabled())
         # A drag onto the empty slot takes it; onto the heading loses the number.
         rows.drop(rows.row(rows.findItems("커버 녹음", Qt.MatchFlag.MatchExactly)[0]), 1)
-        self.assertEqual(rows.arrangement(), (["게임", "커버 녹음", "넷", "다섯"], []))
+        self.assertEqual(rows.arrangement(), (["합창", "커버 녹음", "넷", "다섯"], []))
         rows.drop(0, 4)
-        self.assertEqual(rows.arrangement(), ([None, "커버 녹음", "넷", "다섯"], ["게임"]))
-        rows.drop(rows.count() - 1, 3)  # 게임 onto 다섯: they trade places
-        self.assertEqual(rows.arrangement(), ([None, "커버 녹음", "넷", "게임"], ["다섯"]))
+        self.assertEqual(rows.arrangement(), ([None, "커버 녹음", "넷", "다섯"], ["합창"]))
+        rows.drop(rows.count() - 1, 3)  # 합창 onto 다섯: they trade places
+        self.assertEqual(rows.arrangement(), ([None, "커버 녹음", "넷", "합창"], ["다섯"]))
         texts = [rows.item(r).text() for r in range(rows.count())]
-        self.assertEqual(texts, ["비어 있음", "커버 녹음", "넷", "게임", "", "다섯"])
+        self.assertEqual(texts, ["비어 있음", "커버 녹음", "넷", "합창", "", "다섯"])
         sheet.reject()  # 취소 keeps the slots
         self.dispose(sheet)
-        self.assertEqual(desk.scenes.in_slot(1), "게임")
+        self.assertEqual(desk.scenes.in_slot(1), "합창")
         desk.order_scenes()
         sheet = next(s for s in desk.root.findChildren(Sheet) if s.isVisible())
-        sheet.list.drop(0, 2)  # 게임 onto the empty slot 3
+        sheet.list.drop(0, 2)  # 합창 onto the empty slot 3
         sheet.done_button.click()
         self.dispose(sheet)
         self.assertEqual([(s.name, s.slot) for s in desk.scenes.scenes],
-                         [("커버 녹음", 2), ("게임", 3), ("넷", 4), ("다섯", 0)])
+                         [("커버 녹음", 2), ("합창", 3), ("넷", 4), ("다섯", 0)])
         desk.scene_key(3)
-        self.assertEqual(desk.scenes.active, "게임")
+        self.assertEqual(desk.scenes.active, "합창")
         stored = json.loads(app.config.read_text(encoding="utf-8"))["scenes"]
         self.assertEqual([(s["name"], s["slot"]) for s in stored],
-                         [("커버 녹음", 2), ("게임", 3), ("넷", 4), ("다섯", 0)])
+                         [("커버 녹음", 2), ("합창", 3), ("넷", 4), ("다섯", 0)])
 
     def test_take_back_from_the_top_of_the_menu(self):
         app, desk = self.start()
-        for name in ("게임", "커버 녹음"):
+        for name in ("합창", "커버 녹음"):
             self.save(desk, name)
         desk.set_record(("all", "raw", "same"))
         desk.render()
         desk.scene_key(1)
         self.assertEqual(desk.record_picks(), model.RECORD_DEFAULT)
         first = desk.fill_scene_menu().actions()[0]
-        self.assertEqual(first.text(), "‘게임’ 불러오기 전으로 되돌리기")
+        self.assertEqual(first.text(), "‘합창’ 불러오기 전으로 되돌리기")
         self.assertIn("녹화 소리: 모두", first.toolTip())
         first.trigger()
         self.assertEqual(desk.record_picks(), ("all", "raw", "same"))
@@ -1150,9 +1150,9 @@ class ConsoleSceneTests(unittest.TestCase):
         from audio_tower.qtui import kit
 
         app, desk = self.start()
-        for name in ("게임", "커버 녹음"):
+        for name in ("합창", "커버 녹음"):
             self.save(desk, name)
-        desk.scenes.overwrite("게임", replace_setup(desk.scenes.scene("게임").setup,
+        desk.scenes.overwrite("합창", replace_setup(desk.scenes.scene("합창").setup,
                                                   record=("all", "raw", "same")))
         desk.clear_scene_undo()
         desk.scenes.active = "커버 녹음"  # the app is in it (saved last, as it is now)
@@ -1171,14 +1171,14 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertEqual(desk.record_picks(), ("all", "raw", "same"))
         # It says what it did, 되돌리기 stands beside it for UNDO_MS, and the keyboard is
         # on it with the ring; the controls right of it never move.
-        self.assertEqual(desk.toolbar.note.full(), "‘게임’을 불러왔습니다.")
+        self.assertEqual(desk.toolbar.note.full(), "‘합창’을 불러왔습니다.")
         self.assertFalse(undo.isHidden())
         self.assertIs(QApplication.focusWidget(), undo)
         self.assertTrue(kit.key_focus(undo))
         self.assertEqual(desk.root._timers[desk.scene_undo_id].interval(), kit.UNDO_MS)
         self.assertEqual(button.geometry(), place)
         # The menu keeps its take-back line too.
-        self.assertEqual(desk.fill_scene_menu().actions()[0].text(), "‘게임’ 불러오기 전으로 되돌리기")
+        self.assertEqual(desk.fill_scene_menu().actions()[0].text(), "‘합창’ 불러오기 전으로 되돌리기")
         # Space takes it back: the setup before, the scene active before, a notice that
         # says so, and the keyboard back where it was.
         QTest.keyClick(undo, Qt.Key.Key_Space)
@@ -1186,7 +1186,7 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertEqual(desk.record_picks(), model.RECORD_DEFAULT)
         self.assertEqual(desk.scenes.active, "커버 녹음")
         self.assertTrue(undo.isHidden())
-        self.assertEqual(desk.toolbar.note.full(), "‘게임’ 불러오기를 되돌렸습니다.")
+        self.assertEqual(desk.toolbar.note.full(), "‘합창’ 불러오기를 되돌렸습니다.")
         self.assertIs(QApplication.focusWidget(), desk.keys_button)
         self.assertTrue(kit.key_focus(desk.keys_button))
         self.assertNotIn("되돌리기", self.texts(desk.fill_scene_menu())[0])
@@ -1210,7 +1210,7 @@ class ConsoleSceneTests(unittest.TestCase):
         desk.root._timers[desk.scene_undo_id].timeout.emit()
         self.assertTrue(undo.isHidden())
         self.assertEqual(desk.toolbar.note.full(), "")
-        self.assertEqual(desk.fill_scene_menu().actions()[0].text(), "‘게임’ 불러오기 전으로 되돌리기")
+        self.assertEqual(desk.fill_scene_menu().actions()[0].text(), "‘합창’ 불러오기 전으로 되돌리기")
         # A recall that changes nothing, an empty slot and a refusal offer nothing.
         desk.scene_key(1)
         self.assertTrue(undo.isHidden())
@@ -1232,7 +1232,7 @@ class ConsoleSceneTests(unittest.TestCase):
         button = desk.scene_button
         width = button.width()
         self.assertEqual(button.key, "")
-        for name in ("게임", "커버 녹음", "셋", "넷", "다섯 번째"):
+        for name in ("합창", "커버 녹음", "셋", "넷", "다섯 번째"):
             self.save(desk, name)
             desk.render()
             self.assertEqual(button.width(), width)  # the key's slot is always kept
@@ -1302,9 +1302,9 @@ class ConsoleSceneTests(unittest.TestCase):
         from audio_tower.qtui import kit, theme
 
         app, desk = self.start()
-        self.save(desk, "게임")
+        self.save(desk, "합창")
         book = desk.scenes
-        book.overwrite("게임", replace_setup(book.scenes[0].setup, record=("all", "raw", "same")))
+        book.overwrite("합창", replace_setup(book.scenes[0].setup, record=("all", "raw", "same")))
         desk.clear_scene_undo()
         before, seen = capture_of(desk), desk.shown()
         picks = ("all", "raw", "same")
@@ -1433,16 +1433,16 @@ class ConsoleSceneTests(unittest.TestCase):
         made = self.windows_list(desk, speakers)
         desk.render()
         self.assertEqual(desk.default_output.get(), speakers)
-        self.save(desk, "게임")
+        self.save(desk, "합창")
         book = desk.scenes
-        self.assertEqual(book.scene("게임").setup.app_output, speakers)  # saved with it
+        self.assertEqual(book.scene("합창").setup.app_output, speakers)  # saved with it
         self.save(desk, "밤")
         here = book.scene("밤").setup
         book.overwrite("밤", replace_setup(here, app_output=jbl, record=("all", "off", "unknown")))
         self.save(desk, "없는")
         book.overwrite("없는", replace_setup(here, local="AirPods Pro", app_output=jbl))
         desk.clear_scene_undo()
-        book.active = "게임"
+        book.active = "합창"
         desk.render()
         # The menu: 앱 소리 in the owner's words before the 녹화 소리 picks; a missing
         # device, in yellow, still leads.
@@ -1488,7 +1488,7 @@ class ConsoleSceneTests(unittest.TestCase):
         self.assertEqual(desk.windows_card.flashes, {None: (theme.CHROME, 1.0)})
         desk.marks.timer.timeout.emit()
         # A load that leaves 앱 소리 출력 as it is never marks its card.
-        book.overwrite("게임", replace_setup(book.scene("게임").setup, app_output="",
+        book.overwrite("합창", replace_setup(book.scene("합창").setup, app_output="",
                                            record=("none", "raw", "same")))
         desk.clear_scene_undo()
         made.clear()
@@ -1538,7 +1538,7 @@ class ConsoleSceneTests(unittest.TestCase):
                     desk.clear_scene_undo()
                     desk.say("")
         # Each of the console's own: a long name gives way to 장면.
-        for name in ("게임", long):
+        for name in ("합창", long):
             self.save(desk, name)
         desk.show_map()
         desk.delete_scene(long)
@@ -1592,7 +1592,7 @@ class SceneRowTests(unittest.TestCase):
     def test_a_long_line_wraps_between_changes_before_anything_is_cut(self):
         changes = [("JBL Tour Pro 3이 없어 일부 빠짐", True), ("가상 마이크가 없어 일부 빠짐", True),
                    ("녹음할 오디오: 모두", False), ("녹화 마이크: 가상 마이크", False),
-                   ("팀원 목소리 출처: 공유하는 Chrome 탭", False)]
+                   ("상대방 목소리 출처: 공유하는 Chrome 탭", False)]
         row = self.row(changes)
         tall = self.row([("지금과 같음", False)]).height()
         self.assertEqual(len(row.lines), 2)
@@ -1615,24 +1615,24 @@ class SceneRowTests(unittest.TestCase):
         from audio_tower.qtui.console import SAME_AS_BACK, scene_line
         from audio_tower.qtui.shell import SceneRow
 
-        drift = [("녹음할 오디오: 게임", False), ("녹화 마이크: 꺼짐", False), ("팀원 목소리 출처: 잘 모름", False)]
-        game = [("JBL Tour Pro 3이 없어 일부 빠짐", True), ("녹음할 오디오: 게임", False),
-                ("팀원 목소리 출처: 게임 소리에 섞임", False)]
-        line, more = scene_line(game)
-        self.assertEqual((line, more), ([game[0]], 2))  # the yellow cut leads
+        drift = [("녹음할 오디오: 선택한 앱만", False), ("녹화 마이크: 꺼짐", False), ("상대방 목소리 출처: 잘 모름", False)]
+        session = [("JBL Tour Pro 3이 없어 일부 빠짐", True), ("녹음할 오디오: 선택한 앱만", False),
+                ("상대방 목소리 출처: 앱 소리에 섞임", False)]
+        line, more = scene_line(session)
+        self.assertEqual((line, more), ([session[0]], 2))  # the yellow cut leads
         menu = QMenu()
         self.addCleanup(menu.deleteLater)
-        row = SceneRow(menu, QWidgetAction(menu), "게임", "Ctrl+Shift+1", line, more=more)
+        row = SceneRow(menu, QWidgetAction(menu), "합창", "Ctrl+Shift+1", line, more=more)
         self.assertEqual(len(row.lines), 1)
         self.assertEqual(self.text(row.lines[0]), "JBL Tour Pro 3이 없어 일부 빠짐 외 2개")
         self.assertEqual([r for _, r in row.lines[0]], [True, False])  # 외 2개 is quiet
         # Changed by hand: a scene that does just what going back does says so; a change
         # every scene makes never leads a scene's line (going back names it).
-        fold = (drift, {"녹음할 오디오: 게임"})
+        fold = (drift, {"녹음할 오디오: 선택한 앱만"})
         self.assertEqual(scene_line(list(drift), fold), ([(SAME_AS_BACK, False)], 0))
         self.assertEqual(scene_line(drift[:1] + [("녹화 마이크: 가상 마이크", False)], fold),
                          ([("녹화 마이크: 가상 마이크", False)], 1))
-        self.assertEqual(scene_line(game, fold), ([game[0]], 2))  # yellow is never folded
+        self.assertEqual(scene_line(session, fold), ([session[0]], 2))  # yellow is never folded
         self.assertEqual(scene_line([], fold), ([], 0))
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Windows-only services for the sound map and Game Bar page."""
+"""Windows-only services for the sound map and screen capture page."""
 import os
 
 
@@ -87,7 +87,7 @@ def open_settings(page):
 
 
 def saved_settings():
-    """What Windows has stored for Game Bar audio and microphone capture."""
+    """What Windows has stored for screen capture audio and microphone capture."""
     import winreg
 
     def flag(key, name):
@@ -105,7 +105,7 @@ def saved_settings():
 
 
 def taskbar():
-    """The taskbar button's overlay badge (the 상태 ring seen from a game)."""
+    """The taskbar button's overlay badge (the 상태 ring seen from another window)."""
     from .taskbar import Taskbar
     return Taskbar()
 

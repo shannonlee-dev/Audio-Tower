@@ -209,9 +209,9 @@ class Words(unittest.TestCase):
         self.assertEqual(words.say("받는 앱의 입력을 CABLE Output으로 고르세요."),
                          "받는 앱의 입력을 BlackHole로 고르세요.")
         self.assertEqual(words.say("녹음 종료 (Ctrl+S, Ctrl+Shift+X)"), "녹음 종료 (⌘S, ⇧⌘X)")
-        self.assertNotIn("Game Bar", words.say("Game Bar에서 확인"))
+        self.assertNotIn("Win+", words.say("Win+G에서 확인"))
         for written, said in PAIRS:
-            for word in ("Windows", "VB-CABLE", "Game Bar", "CABLE Output", "CABLE Input"):
+            for word in ("Windows", "VB-CABLE", "Win+", "CABLE Output", "CABLE Input"):
                 self.assertNotIn(word, said, written)
 
 

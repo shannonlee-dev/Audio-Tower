@@ -185,7 +185,7 @@ def code_letter_px(size):
 
 
 class Code(QLabel):
-    """A sound's code, the one badge every view draws (paths, console, gamebar, mixer reuse
+    """A sound's code, the one badge every view draws (paths, console, screen_capture, mixer reuse
     it): a rounded square with its letter (V, C, M), tinted with its role while the sound
     runs, grey while it does not. Other apps never take a letter (it would read as one of
     those codes): show_icon puts the program's own icon in its place (app_glyph's neutral
@@ -240,21 +240,9 @@ def draw_glyph(p, key, color):
     """One line glyph in a 16 px box at the painter's origin, in one stroke weight."""
     p.setPen(stroke(color))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    if key == "game":  # a game controller
-        body = QPainterPath(QPointF(4.6, 4.6))
-        body.lineTo(11.4, 4.6)
-        body.cubicTo(QPointF(14, 4.6), QPointF(15.2, 9.5), QPointF(14.6, 11.6))
-        body.cubicTo(QPointF(14.1, 13.2), QPointF(12.3, 12.9), QPointF(11.2, 11))
-        body.lineTo(4.8, 11)
-        body.cubicTo(QPointF(3.7, 12.9), QPointF(1.9, 13.2), QPointF(1.4, 11.6))
-        body.cubicTo(QPointF(.8, 9.5), QPointF(2, 4.6), QPointF(4.6, 4.6))
-        p.drawPath(body)
-        p.drawLine(QPointF(3.9, 7.8), QPointF(6.5, 7.8))
-        p.drawLine(QPointF(5.2, 6.5), QPointF(5.2, 9.1))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(color))
-        p.drawEllipse(QPointF(10.4, 8.4), .9, .9)
-        p.drawEllipse(QPointF(12, 6.9), .9, .9)
+    if key == "window":
+        p.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 2, 2)
+        p.drawLine(QPointF(2, 6), QPointF(14, 6))
     elif key == "team":  # a headset with its microphone
         p.drawArc(QRectF(2.8, 2.2, 10.4, 10.4), 0, 180 * 16)
         p.drawRoundedRect(QRectF(2.2, 7.4, 2.8, 4.6), 1.2, 1.2)
@@ -294,7 +282,7 @@ def draw_glyph(p, key, color):
 
 
 class Glyph(QWidget):
-    """A row's glyph where the sound has no code (게임 소리, 팀원 목소리, 알림, a device): the
+    """A row's glyph where the sound has no code (앱 소리, 상대방 목소리, 알림, a device): the
     code's rounded square with a line drawing, tinted with its role while the sound runs."""
 
     def __init__(self, key, color=theme.CHROME, size=LEAD, name=""):

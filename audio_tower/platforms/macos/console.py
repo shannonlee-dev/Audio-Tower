@@ -93,7 +93,7 @@ def open_settings(page):
 
 
 def saved_settings():
-    """Windows stores Game Bar's capture switches. macOS' screen recording has none to read: it
+    """Windows stores its capture switches. macOS' screen recording has none to read: it
     takes the microphone picked in its 옵션 menu and no app's sound (routing.MIC_ONLY)."""
     return "마이크만", "미확인"
 

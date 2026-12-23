@@ -2086,9 +2086,9 @@ class Summary(QFrame):
     fixed; a list too long for its line is summed up (내 목소리와 앱 3개), and only what
     still does not fit is cut, with the whole sentence as the tooltip.
 
-    Each part is labelled by who listens (Discord, JBL Tour Pro 3, 녹화): the same label in
+    Each part is labelled by who listens (Teams, JBL Tour Pro 3, 녹화): the same label in
     the tall band and the one-line band and whatever the state, so the band is read by
-    listener. The label's whole sentence (Discord가 듣는 소리, naming every device) is its
+    listener. The label's whole sentence (Teams가 듣는 소리, naming every device) is its
     tooltip and the part's accessible name. In the one-line band (short()) the label sits in
     a fixed slot (LABEL_SLOT) before the codes and the sentence, cut with … when a device's
     name is longer, so the sentences start in one place whatever the names are; the detail
@@ -2193,7 +2193,7 @@ class Summary(QFrame):
 
     def show_part(self, index, title, main, detail, voice=False, chrome=False, tone="quiet",
                   listener="", brief=""):
-        """title: the part as a sentence (Discord가 듣는 소리); listener: who listens, the
+        """title: the part as a sentence (Teams가 듣는 소리); listener: who listens, the
         label in both heights (NO_LISTENER's word for the part when ""); brief: main summed
         up (내 목소리와 앱 3개), said when main does not fit its line, so the answer is never
         cut mid-word; the whole list stays the tooltip and the line's accessible name."""

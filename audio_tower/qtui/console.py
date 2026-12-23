@@ -191,7 +191,7 @@ SAME_AS_MIC = "마이크와 같은 장치"
 # What the tuner's switch needs while it cannot be pressed.
 TUNE_OFF = "마이크를 켜면 튠을 켜고 끌 수 있습니다."
 # 녹화 소리's picks before that page was opened: its first choices.
-RECORD_DEFAULTS = ("게임", "꺼짐")
+RECORD_DEFAULTS = ("선택한 앱만", "꺼짐")
 # How long a scene's notice stays beside the toolbar's controls.
 NOTE_MS = 8000
 SCENE_SAVE = "현재 상태를 장면으로 저장…"
@@ -444,7 +444,7 @@ class Console:
         self.chrome_capture = (getattr(self.services, "chrome_capture", None)
                                if app.native_audio else None)
         self.refresh_at = 0
-        # Windows' Game Bar capture switches (sound, microphone), read with the device scan:
+        # Windows' capture switches (sound, microphone), read with the device scan:
         # what a recording can hold at all, for 녹화 소리 and the summary band alike.
         self.capture = CAPTURE_UNKNOWN
         self.cable = None
@@ -556,7 +556,7 @@ class Console:
     def _map_page(self):
         """소리 길: the warning line, the board (cards and connectors) and its colour key, then
         every Windows device, scrolling over the summary band, which is docked at the page's
-        foot so the glance read (Discord, my device, a recording) is always in view. Nothing
+        foot so the glance read (Teams, my device, a recording) is always in view. Nothing
         on the page moves when a state changes."""
         page = Sized(self._fit_map)
         page.setObjectName("Page")
@@ -735,7 +735,7 @@ class Console:
         self.output_titles = {}  # endpoint name -> Windows' own device name, for the popups
         self.default_output = Combo()
         self.default_output.setAccessibleName(say("앱 소리 출력 장치 (Windows 기본 출력)"))
-        self.default_output.setToolTip("게임, 브라우저, 알림 등 다른 앱의 소리가 나가는 곳 (내 목소리는 아님)")
+        self.default_output.setToolTip("음악, 브라우저, 알림 등 다른 앱의 소리가 나가는 곳 (내 목소리는 아님)")
         self.default_output.set_display(self.device_name)
         self.default_output.bind("<<ComboboxSelected>>", lambda _: self.make_default())
         card.row.addWidget(self.default_output, 1)
@@ -893,8 +893,8 @@ class Console:
     def _video(self):
         """녹화 소리's page, built once; it takes the picks kept until then."""
         if not self.video:
-            from .gamebar import GameBar
-            self.video = GameBar(self)
+            from .screen_capture import ScreenCapture
+            self.video = ScreenCapture(self)
             for box, keys, key in zip(self._record_boxes(), RECORD_KEYS, self.record, strict=True):
                 box.current(keys.index(key))
             self.stack.addWidget(self.video.frame)
@@ -986,7 +986,7 @@ class Console:
         marked for a moment, as a scene's load marks 소리 길 (kit.Marks: a tint in that
         sound's colour, held, then faded), so the eye lands on the card instead of looking
         for it. spot: virtual (the 가상 마이크 card and the summary's first part), outputs
-        (the 듣는 장치 card), team (녹화 소리's 팀원 목소리 rows) or start (키 찾기's Chrome
+        (the 듣는 장치 card), team (녹화 소리's 상대방 목소리 rows) or start (키 찾기's Chrome
         반주 card). Chosen from the keyboard, the keyboard goes to what the row says to press
         (보내기, the first device row, the popup, 분석 시작)."""
         getattr(self, f"show_{view}")()
@@ -1554,7 +1554,7 @@ class Console:
 
     def scene_key(self, slot):
         """Ctrl+Shift+1..4: recall the scene in that slot (not behind an open sheet). A key
-        is easily mistyped mid-game, so a recall that changed anything says so and offers
+        is easily mistyped while multitasking, so a recall that changed anything says so and offers
         되돌리기 beside its notice for UNDO_MS, with the keyboard on it: Space or Enter takes
         it back without the mouse. Then the keyboard goes back where it was."""
         if self.root.grab_current() is not None:
@@ -1885,7 +1885,7 @@ class Console:
             sheet.box.addSpacing(18)
         field = sheet.field = QLineEdit(name)
         field.setMaxLength(MAX_NAME)
-        field.setPlaceholderText("예: 게임, 커버 녹음")
+        field.setPlaceholderText("예: 합창, 커버 녹음")
         field.setAccessibleName("장면 이름")
         sheet.box.addWidget(field)
         sheet.box.addSpacing(6)
@@ -2229,7 +2229,7 @@ class Console:
             role = "record"  # a fault: the ring turns red with nothing measured
         self.sidebar.show_status(text, tone, role, fraction, more_tone)
         self.toolbar.show_status(text, tone, role, fraction, getattr(self.sidebar, "aside", ""))
-        # The same ring on the taskbar button, for a glance from a game (qtui.taskbar).
+        # The same ring on the taskbar button, for a glance from another window (qtui.taskbar).
         sentence = text.partition("\n")[0]
         if more_tone == "red":  # recording: its timer stays off the badge's words
             sentence = f"녹음 중, {sentence}"
@@ -2637,7 +2637,7 @@ class Console:
 
     def _render_summary(self, snapshot, apps):
         """The band under the cards: what the virtual mic's listeners, my output device and a
-        Game Bar recording each get, from the readings the cards show."""
+        screen recording each get, from the readings the cards show."""
         app, board = self.app, self.diagram
         muted = snapshot.cable_muted
         preset = PRESETS.get(app.autotune_version)
@@ -2702,7 +2702,7 @@ class Console:
         rows = record_rows(mode == 1, pick, voice, chrome,
                            ("unknown", "same", "separate", "browser")[max(0, chat)],
                            snapshot.local, mode == 2, self.capture)
-        audio = ("게임", "모두", "없음")[max(0, mode)]
+        audio = ("선택한 앱만", "모두", "없음")[max(0, mode)]
         source = ("꺼짐", "가상 마이크", "실제 마이크")[max(0, mic)]
         part = record_part(rows, audio, source, "" if mode == 2 else capture_off(self.capture, pick))
         self.summary.show_part(2, part.title, part.main, part.detail, part.voice, part.chrome,

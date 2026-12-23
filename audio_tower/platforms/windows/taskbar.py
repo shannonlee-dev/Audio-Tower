@@ -1,5 +1,5 @@
 """The taskbar button's overlay badge (ITaskbarList3::SetOverlayIcon), for the 상태 ring seen
-from a full-screen game or another window: the app's taskbar icon carries the status ring's
+from a full-screen app or another window: the app's taskbar icon carries the status ring's
 colour, and Windows reads its description to a screen reader.
 
 The badge is a courtesy. Without a taskbar (Explorer not running, a remote session, a button not

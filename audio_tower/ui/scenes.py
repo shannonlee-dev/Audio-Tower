@@ -104,9 +104,9 @@ def held(setup: Setup, now: Setup) -> Setup:
 # off: the mic stays on its own; the voice is only neither heard nor sent.
 VOICE_WORDS = {"off": "듣지도 보내지도 않음", "local": "듣는 장치로 듣기", "cable": "가상 마이크로 보내기",
                "both": "듣고 가상 마이크로 보내기"}
-RECORD_WORDS = ({"game": "게임", "all": "모두", "none": "없음 (무음 영상)"},
+RECORD_WORDS = ({"game": "선택한 앱만", "all": "모두", "none": "없음 (무음 영상)"},
                 {"off": "꺼짐", "cable": "가상 마이크", "raw": "실제 마이크"},
-                {"unknown": "잘 모름", "same": "게임 소리에 섞임", "separate": "별도 통화 앱",
+                {"unknown": "잘 모름", "same": "앱 소리에 섞임", "separate": "별도 통화 앱",
                  "browser": "공유하는 Chrome 탭"})
 
 
@@ -119,7 +119,7 @@ def describe(setup: Setup, device=lambda name: name) -> list:
     # The 녹화 소리 page's own part names; its 잘 모름 reads as 출처 모름 inside the line.
     chat = "모름" if setup.record[2] == "unknown" else chat
     record = (audio if setup.record[0] == "none"
-              else f"{audio}, 녹화 마이크 {mic}, 팀원 목소리 출처 {chat}")
+              else f"{audio}, 녹화 마이크 {mic}, 상대방 목소리 출처 {chat}")
     return [("마이크", setup.mic or "없음"), ("내 목소리", VOICE_WORDS[setup.voice]),
             ("듣는 장치", local),
             ("앱 소리 출력", device(setup.app_output) if setup.app_output else "바꾸지 않음"),
@@ -130,7 +130,7 @@ def describe(setup: Setup, device=lambda name: name) -> list:
 # changed since one: (part, words for each value). Riskiest first: my voice to the virtual
 # mic (what voice chat hears), the share, then what I hear (my voice, then the apps' sound
 # on 앱 소리 출력), then the 녹화 소리 picks.
-RECORD_PARTS = ("녹음할 오디오", "녹화 마이크", "팀원 목소리 출처")
+RECORD_PARTS = ("녹음할 오디오", "녹화 마이크", "상대방 목소리 출처")
 
 
 def _on(value) -> str:
@@ -167,7 +167,7 @@ def differences(scene: Setup, now: Setup, device=lambda name: name) -> list:
 def change_words(key, part, words, receivers=None) -> str:
     """One part as it would become: Chrome 공유 켜짐, 듣는 장치 JBL Tour Pro 3으로,
     앱 소리: JBL Tour Pro 3, 녹음할 오디오: 모두. My voice to the virtual mic names who hears
-    it there now (Discord로 가는 목소리 꺼짐), the question before a load is whether it cuts
+    it there now (Teams로 가는 목소리 꺼짐), the question before a load is whether it cuts
     my voice to them."""
     if key == "send":
         who = listeners_name(receivers) or "가상 마이크"

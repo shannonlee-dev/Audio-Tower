@@ -14,8 +14,8 @@ PySide6 (Qt) for the interface, replacing Tkinter (decided by the owner for this
 
 ## Users
 
-One person: the owner, on their own Windows PC. They sing and game, and use the app daily to:
-- put their autotuned voice into voice chat (Discord, League of Legends) through VB-CABLE,
+One person: the owner, on their own Windows PC. They sing and use the app daily to:
+- put their autotuned voice into voice chat through VB-CABLE,
 - hear their own tuned voice in earphones on an audio interface (MiniFuse 1) or Bluetooth earphones (JBL Tour Pro 3),
 - see and fix where every sound on the PC is going,
 - record song covers over an MR playing in the browser, then mix and export them.
@@ -24,7 +24,7 @@ They are not selling it. "Commercial grade" means the finish and reliability of 
 
 ## Product Purpose
 
-A control tower for the PC's sound: one screen that shows, truthfully and live, every path a sound takes (mic → tuner → my earphones / virtual mic → the app that receives it; Chrome and other apps → Windows → devices) and lets each path be switched on or off where it is drawn. Around it: a per-app mixer with boost, a Game Bar recording helper, and a recording studio with real-time autotune.
+A control tower for the PC's sound: one screen that shows, truthfully and live, every path a sound takes (mic → tuner → my earphones / virtual mic → the app that receives it; Chrome and other apps → Windows → devices) and lets each path be switched on or off where it is drawn. Around it: a per-app mixer with boost, a screen recording preview, and a recording studio with real-time autotune.
 
 Success: the owner never has to open Windows sound settings to understand or fix routing, and their voice reaches the other side at a clean level.
 
@@ -34,14 +34,14 @@ Not a mixer full of faders, and not a generic routing matrix: a live signal map 
 
 ## Operating Context
 
-- Used beside a full-screen game or a browser playing an MR; glanced at, clicked briefly, then left running.
+- Used beside a full-screen app or a browser playing an MR; glanced at, clicked briefly, then left running.
 - Screens: 1920×1080 primary, 1600×900 secondary, 96 DPI.
 - Dark rooms, late hours; often wearing headphones while singing.
 - Real devices on hand: MiniFuse 1 Start (mic input and line out), JBL Tour Pro 3, Realtek speakers/SPDIF, LG ULTRAGEAR (HDMI), VB-CABLE.
 
 ## Capabilities and Constraints
 
-- Views: 소리 길 (home), 앱별 믹서, 녹화 소리 (Xbox Game Bar helper: which sounds a recording carries), 녹음실 (studio: tune presets 스냅, 자연, 에코, 원음, 그립, 글라이드, 무대, 플로우 with ON/OFF, mix, beat key, takes, MR mix window with sync and export), 키 찾기 (finds the beat key from Chrome's sound). Saved 장면 (scenes) recall routing in one step.
+- Views: 소리 길 (home), 앱별 믹서, 녹화 소리 (Windows capture preview: which sounds a recording carries), 녹음실 (studio: tune presets 스냅, 자연, 에코, 원음, 그립, 글라이드, 무대, 플로우 with ON/OFF, mix, beat key, takes, MR mix window with sync and export), 키 찾기 (finds the beat key from Chrome's sound). Saved 장면 (scenes) recall routing in one step.
 - Path rules (docs/architecture.md "소리 길 규칙"): draw real paths only; every sounding output is an active node; edges switch their own connection; Windows always sends to exactly one default output and the app says so instead of pretending otherwise.
 - Levels: dBFS readouts (3 s RMS), final input target about -20 dBFS.
 - The app starts with every output off; nothing sends on its own.
@@ -63,7 +63,7 @@ Real device data from the owner's PC (endpoint properties, levels). No users, te
 1. Truth over reassurance: never draw a path, level or state the system did not report.
 2. Switch it where you see it: every visible connection is directly controllable.
 3. Quiet by default: nothing sends, records or changes Windows settings unless the owner asks.
-4. Glanceable mid-game: state readable in one look, from across the desk.
+4. Glanceable while multitasking: state readable in one look, from across the desk.
 5. The voice comes first: tuning and levels for the voice path get the clearest treatment.
 
 ## Accessibility & Inclusion
