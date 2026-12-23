@@ -127,6 +127,11 @@ class Tap:
         lib().at_tap_energy(self.handle, ctypes.byref(total), ctypes.byref(count))
         return total.value, count.value
 
+    def set_live(self, live: bool = True) -> None:
+        """Read as it plays (to forward it): pauses are not filled, and a reader that falls
+        behind skips ahead instead of running late."""
+        lib().at_tap_live(self.handle, int(live))
+
     def set_gain(self, gain: float) -> None:
         lib().at_tap_gain(self.handle, gain)
 

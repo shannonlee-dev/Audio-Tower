@@ -125,6 +125,7 @@ struct Tap {
     std::atomic<double> start{0.0};
     std::atomic<double> energy{0.0};
     std::atomic<uint64_t> samples{0};
+    std::atomic<bool> live{false};  // read as it plays: no pause fill, no backlog
     std::atomic<uint64_t> counted{0};  // frames delivered, for the start estimate
     std::atomic<uint64_t> written{0}, read{0}, dropped{0};
     std::vector<int16_t> ring;
@@ -160,7 +161,7 @@ struct Tap {
         double stamp = when && (when->mFlags & kAudioTimeStampHostTimeValid)
             ? hostSeconds(when->mHostTime) : hostSeconds(mach_absolute_time());
         int64_t gap = (int64_t)std::llround((stamp - start.load()) * kRate) - (int64_t)counted.load();
-        if (gap > 2048) silence((uint64_t)gap);
+        if (gap > 2048 && !live.load()) silence((uint64_t)gap);
         counted.fetch_add(frames);
         const float* left = (const float*)first.mData;
         const float* right = left;
@@ -462,6 +463,12 @@ AT_API int at_tap_read(int handle, int16_t* out, int max_frames) {
     Tap* tap = find(handle);
     if (!tap || !out || max_frames <= 0) return 0;
     uint64_t r = tap->read.load(), w = tap->written.load();
+    if (tap->live.load() && w - r > (uint64_t)max_frames + 9600) {
+        // A reader that plays the tap on (to the cable) fell behind, or the two devices'
+        // clocks drifted apart: keep 50 ms and let the rest go, so the delay never builds.
+        r = w - (uint64_t)max_frames - 2400;
+        tap->read.store(r);
+    }
     int frames = (int)std::min<uint64_t>(w - r, (uint64_t)max_frames);
     for (int i = 0; i < frames; i++) {
         size_t at = (size_t)((r + i) % kRing) * 2;
@@ -470,6 +477,10 @@ AT_API int at_tap_read(int handle, int16_t* out, int max_frames) {
     }
     tap->read.fetch_add(frames);
     return frames;
+}
+
+AT_API void at_tap_live(int handle, int live) {
+    if (Tap* tap = find(handle)) tap->live.store(live != 0);
 }
 
 AT_API double at_tap_start_time(int handle) {

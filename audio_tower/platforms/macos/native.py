@@ -59,9 +59,11 @@ def chrome_pids():
 
 
 class ChromeCapture(LoopbackCapture):
-    """Chrome's own sound alone, never the system mix. Core Audio only knows a process once
-    it has opened audio, so the tap is made again when Chrome's set of audio processes
-    changes (a watcher thread; the audio callback only reads)."""
+    """Chrome's own sound alone, never the system mix, read as it plays (공유 forwards it to
+    the cable, 키 찾기 listens to it). Core Audio only knows a process once it has opened
+    audio and Chrome's audio runs in a helper that comes and goes, so a watcher thread taps
+    Chrome's audio processes whenever their set changes: sharing can be switched on before
+    Chrome plays anything, as on Windows, and reads are silent until it does."""
 
     def __init__(self):
         super().__init__()
@@ -69,35 +71,43 @@ class ChromeCapture(LoopbackCapture):
         self._watch = None
         self._stopped = threading.Event()
 
-    def start(self):
+    def _attach(self):
         pids = chrome_pids()
-        if not pids:
-            raise OSError("Chrome에서 소리를 한 번 재생한 뒤 다시 켜세요.")
-        self._pids = pids
-        self.start_process(pids)
-        self._stopped.clear()
-        self._watch = threading.Thread(target=self._follow, name="Chrome tap", daemon=True)
+        if pids == self._pids:
+            return
+        tap = coreaudio.Tap.of_processes(sorted(pids)) if pids else None
+        if tap is not None:
+            tap.set_live()
+        old, self._tap, self._pids = self._tap, tap, pids
+        if tap is not None:
+            self.start_time = tap.start_time()
+        if old is not None:
+            old.close()
+
+    def start(self):
+        self.stop()
+        self._attach()  # a tap that cannot be made (macOS too old) fails the switch here
+        self._stopped = threading.Event()
+        self._watch = threading.Thread(target=self._follow, args=(self._stopped,),
+                                       name="Chrome tap", daemon=True)
         self._watch.start()
 
-    def _follow(self):
-        while not self._stopped.wait(1.0):
+    def _follow(self, stopped):
+        while not stopped.wait(0.5):
             try:
-                pids = chrome_pids()
-                if pids and pids != self._pids:
-                    self._pids = pids
-                    old, self._tap = self._tap, coreaudio.Tap.of_processes(sorted(pids))
-                    if old is not None:
-                        old.close()
-                elif not pids:
-                    self._pids = set()
+                self._attach()
             except OSError:
-                pass
+                pass  # Chrome's helper left between the list and the tap: next pass
 
     def alive(self):
-        return bool(self._pids) and super().alive()
+        watch = self._watch
+        return watch is not None and watch.is_alive() and (self._tap is None or self._tap.alive())
 
     def stop(self):
         self._stopped.set()
+        watch, self._watch = self._watch, None
+        if watch is not None and watch is not threading.current_thread():
+            watch.join(1.5)
         super().stop()
         self._pids = set()
 

@@ -719,7 +719,8 @@ class AppMixer:
         self.route.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.route.configure(text=WAITING)
         line.addWidget(self.route, 1)
-        _row, line = group_line(group, Glyph("speaker", name="증폭에 쓸 여분 장치"))
+        self.sink_row, line = group_line(group, Glyph("speaker", name="증폭에 쓸 여분 장치"))
+        self.sink_rule = group.list.itemAt(group.list.count() - 2).widget()  # the line above it
         line.addWidget(Text("증폭에 쓸 여분 장치"), 1)
         self.sink = Combo()
         self.sink.setAccessibleName("증폭에 쓸 여분 장치")
@@ -759,6 +760,8 @@ class AppMixer:
         """The first boost mutes a whole device: say which, once per device, before it does.
         A boost already running has muted it, so a second app asks nothing."""
         sink = (self.host.state.get("Sink") or {}).get("Name", "")
+        if self.host.state.get("Direct"):
+            return True  # boosted on the app's own device: nothing is muted
         if self.controls.apps or not sink or sink in self.agreed:
             return True
         sheet = Sheet(self.frame, f"증폭하면 {device_label(sink)} 장치가 음소거됩니다",
@@ -988,7 +991,13 @@ class AppMixer:
                                     if d[0] == self.controls.sink), 0))
         if self.undo and (error or not sink):
             self.clear_undo()  # nothing to boost through any more
-        self.note.configure(text=error or (
+        # A platform that boosts an app where it already plays (state "Direct") has no spare
+        # device to choose, and mutes none.
+        direct = bool(state.get("Direct"))
+        if self.sink_row.isHidden() != direct:
+            self.sink_row.setVisible(not direct)
+            self.sink_rule.setVisible(not direct)
+        self.note.configure(text=error or "" if direct else error or (
             f"증폭하는 동안 {device_label(sink['Name'])} 장치는 음소거됩니다. 지금 듣지 않는 장치인지 확인하세요."
             if sink else NO_SINK), tone="red" if error else "amber")
         apps = {a["Key"]: a for a in state.get("Apps") or []}

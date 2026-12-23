@@ -371,7 +371,7 @@ class GameBar:
         self.send_badge.paint(bool(voice or chrome))
         source = ("꺼짐", say("CABLE Output"), "실제 마이크")[self.mic.current()]
         audio = f"녹음할 오디오: {self.mode.get().split(' (')[0]}"
-        note = "10초 시험 녹화 후 Win + G 갤러리에서 실제 소리를 확인하세요."
+        note = say("10초 시험 녹화 후 Win + G 갤러리에서 실제 소리를 확인하세요.")
         tone = "quiet"
         if silent:
             audio, source = "녹음할 오디오: 없음", "꺼짐"

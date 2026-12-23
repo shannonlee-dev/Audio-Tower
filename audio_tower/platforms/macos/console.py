@@ -33,8 +33,9 @@ def preview(audio):
 
 
 def audio_host():
+    from . import desktop
     from .host import AudioHost
-    return AudioHost()
+    return AudioHost(desktop.settings_file("mixer.json"))
 
 
 def app_identity(key):
@@ -82,6 +83,11 @@ def chrome_capture():
 
 def open_settings(page):
     """Windows' settings page names, as the console asks for them, in System Settings."""
+    if page == "gaming-gamedvr":
+        # 녹화 소리: macOS records the screen from the Screenshot toolbar (⇧⌘5), whose
+        # 옵션 menu picks the microphone.
+        subprocess.Popen(["/usr/bin/open", "-a", "Screenshot"])
+        return
     pane = {"sound": "com.apple.Sound-Settings.extension",
             "privacy-microphone": "com.apple.settings.PrivacySecurity.extension?Privacy_Microphone",
             }.get(page, "com.apple.Sound-Settings.extension")

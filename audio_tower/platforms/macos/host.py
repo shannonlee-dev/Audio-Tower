@@ -11,6 +11,7 @@ the same state, read from Core Audio on a worker thread.
 
 from __future__ import annotations
 
+import json
 import threading
 
 from ...core.routes import is_cable_source
@@ -21,12 +22,44 @@ from .endpoints import uid_of
 class Controls:
     """What the mixer asked for; the worker takes it on its next pass."""
 
-    def __init__(self, on_change=lambda: None):
+    def __init__(self, on_change=lambda: None, store=None):
         self._on_change = on_change
         self.apps = {}  # key -> {"Enabled": True, "Percent": boost}, as the Windows engine's
         self.sink = None  # unused on macOS: a boost plays on the app's own device
         self.volumes = {}  # key -> [percent, muted]
         self._lock = threading.Lock()
+        # Windows remembers each app's volume and mute itself; here the app does, in a file.
+        # Boosts are not kept: they end with the app, as on Windows.
+        self._store = store
+        self._saved = None
+        if store is not None:
+            try:
+                kept = json.loads(store.read_text(encoding="utf-8"))
+                self.volumes = {str(key): [max(0, min(100, int(value[0]))), bool(value[1])]
+                                for key, value in kept.items()}
+            except (OSError, ValueError, TypeError, IndexError, AttributeError):
+                self.volumes = {}
+            self._saved = self._kept()
+
+    def _kept(self):
+        return {key: list(value) for key, value in sorted(self.volumes.items()) if value != [100, False]}
+
+    def save(self):
+        """Write the volumes if they changed (the worker calls this between passes)."""
+        if self._store is None:
+            return
+        with self._lock:
+            kept = self._kept()
+        if kept == self._saved:
+            return
+        try:
+            self._store.parent.mkdir(parents=True, exist_ok=True)
+            temp = self._store.with_suffix(".tmp")
+            temp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+            temp.replace(self._store)
+            self._saved = kept
+        except OSError:
+            pass  # the volumes still hold for this run
 
     def session(self, key, percent=None, muted=None):
         with self._lock:
@@ -70,9 +103,9 @@ class Controls:
 
 
 class AudioHost:
-    def __init__(self):
+    def __init__(self, store=None):
         self.wake = threading.Event()
-        self.controls = Controls(self.wake.set)
+        self.controls = Controls(self.wake.set, store)
         self.interval = .22
         self.targets = (None, None)
         self.mixer = False
@@ -172,7 +205,8 @@ class AudioHost:
             Local=coreaudio.METERS.db(uid_of(local)) if local else None,
             Cable=coreaudio.METERS.db(uid_of(cable)) if cable else None,
             Error=None, Apps=engine, Sink=sink,
-            Output=dict(Id="", Name=boosted["Output"]) if boosted else None,
+            # Where a boost is (or would be) heard: the app's own device, else the default.
+            Output=dict(Id="", Name=boosted["Output"] if boosted else default_name) if default else None,
             SinkCandidates=[], Sessions=sessions, Chrome=chrome, Receivers=receivers,
             Direct=True, targets=(local, cable))
 
@@ -186,6 +220,7 @@ class AudioHost:
             self.wake.clear()
             try:
                 self.state = self._state()
+                self.controls.save()
             except Exception as exc:  # noqa: BLE001 - a device or process gone mid-scan: next pass
                 self.state = dict(self.state, Error=None, _fault=str(exc))
             self.wake.wait(self.interval)

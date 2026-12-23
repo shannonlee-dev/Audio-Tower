@@ -42,6 +42,11 @@ def main() -> int:
     root.show()
     if "--smoke-test" in sys.argv:
         from PySide6.QtCore import QTimer
+        if sys.platform == "darwin":
+            # The build must carry the Core Audio helper: without it the app opens, but
+            # 소리 길 has no devices to show.
+            from audio_tower.platforms.macos import coreaudio
+            coreaudio.lib()
         QTimer.singleShot(1000, controller.shutdown)
     return app.exec()
 
