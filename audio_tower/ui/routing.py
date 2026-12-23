@@ -73,8 +73,8 @@ BUSY = {
     "tuning": "녹음에 음정 효과를 적용하는 중입니다.",
 }
 # Why 녹음 시작 is off (the takes list's pill says it; the record ring shows the status).
-RECORD_BUSY = {**BUSY, "starting": "녹음 중입니다. 멈추려면 Ctrl+S를 누르세요.",
-               "recording": "녹음 중입니다. 멈추려면 Ctrl+S를 누르세요."}
+RECORD_BUSY = {**BUSY, "starting": say("녹음 중입니다. 멈추려면 Ctrl+S를 누르세요."),
+               "recording": say("녹음 중입니다. 멈추려면 Ctrl+S를 누르세요.")}
 RECORD_SHARING = "Chrome 공유 중에는 녹음할 수 없습니다. 공유를 끈 뒤 녹음하세요."
 NO_ENGINE = "튠 엔진을 불러오지 못했습니다. 앱을 다시 설치하세요."
 # The engine's file, for a report: said only in a tooltip, never in the message itself.
@@ -341,6 +341,10 @@ RECORD_ROWS = ("게임 소리", "팀원 목소리", "내 목소리", "Chrome", "
 # platforms' saved_settings reads them: 켜짐, 꺼짐 or 미확인. Before they are read, and while
 # the registry cannot say, the prediction follows the page's picks alone.
 CAPTURE_UNKNOWN = ("미확인", "미확인")
+# A platform whose screen recording takes a microphone and no app's sound (macOS) reads its
+# sound as this: only what reaches the picked microphone is in the video.
+MIC_ONLY = "마이크만"
+NO_APP_SOUND = "화면 기록은 앱 소리를 직접 담지 않습니다."
 CAPTURE_AUDIO_OFF = say("Windows 캡처에서 소리가 꺼져 있습니다.")
 CAPTURE_MIC_OFF = say("Windows 캡처에서 마이크가 꺼져 있습니다.")
 CAPTURE_FIX = say("녹화 소리의 Windows 캡처 설정에서 켜세요.")
@@ -366,6 +370,12 @@ def record_rows(all_audio, mic, voice, chrome, chat, local=False, silent=False,
     pick (녹음할 오디오: 없음) keeps its own reason: it asks for what Windows does anyway."""
     if silent:
         return preview(all_audio, mic, voice, chrome, chat, local, silent)
+    if saved[0] == MIC_ONLY:
+        _, team, me, browser, _ = preview(False, mic, voice, chrome, chat, local)
+        out = ("제외", NO_APP_SOUND)
+        through_cable = chat == "browser" and chrome and mic == "cable"
+        return (out, team if through_cable else out, me,
+                browser if browser[0] == "포함" else out, out)
     off = capture_off(saved, mic)
     if off == CAPTURE_AUDIO_OFF:
         return (("제외", off),) * len(RECORD_ROWS)

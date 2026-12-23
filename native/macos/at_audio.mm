@@ -10,6 +10,7 @@
 //
 // macOS gives a tap silence until the user allows the app to record system audio
 // (NSAudioCaptureUsageDescription); nothing here can tell that silence from a quiet system.
+#import <AppKit/AppKit.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <CoreAudio/CoreAudio.h>
@@ -20,6 +21,7 @@
 #include <libproc.h>
 #include <mach/mach_time.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -125,6 +127,7 @@ struct Tap {
     std::atomic<double> start{0.0};
     std::atomic<double> energy{0.0};
     std::atomic<uint64_t> samples{0};
+    bool primed = false;  // live reads: the cushion is filled (the reader's thread only)
     std::atomic<bool> live{false};  // read as it plays: no pause fill, no backlog
     std::atomic<uint64_t> counted{0};  // frames delivered, for the start estimate
     std::atomic<uint64_t> written{0}, read{0}, dropped{0};
@@ -150,7 +153,10 @@ struct Tap {
 
     void push(const AudioBufferList* in, const AudioTimeStamp* when) {
         if (!in || !in->mNumberBuffers) return;
-        const AudioBuffer& first = in->mBuffers[0];
+        // The streams of the device a replay plays on come first (its microphone, or a
+        // cable's own loopback); the tap's one stereo stream is always the last.
+        const AudioBuffer& first = in->mBuffers[in->mNumberBuffers - 1];
+        if (!first.mData) return;
         UInt32 perBuffer = first.mNumberChannels ? first.mNumberChannels : 1;
         UInt32 frames = first.mDataByteSize / (sizeof(float) * perBuffer);
         if (!frames) return;
@@ -167,7 +173,6 @@ struct Tap {
         const float* right = left;
         UInt32 step = perBuffer;
         if (perBuffer >= 2) right = left + 1;
-        else if (in->mNumberBuffers >= 2) right = (const float*)in->mBuffers[1].mData;
         float top = peak.load();
         double sum = 0;
         uint64_t w = written.load();
@@ -195,18 +200,23 @@ struct Tap {
     void play(const AudioBufferList* in, AudioBufferList* out) {
         if (!out) return;
         float g = gain.load();
+        const AudioBuffer* i = in && in->mNumberBuffers ? &in->mBuffers[in->mNumberBuffers - 1] : nullptr;
+        UInt32 ic = i && i->mNumberChannels ? i->mNumberChannels : 1, channel = 0;
         for (UInt32 b = 0; b < out->mNumberBuffers; b++) {
             AudioBuffer& o = out->mBuffers[b];
+            UInt32 oc = o.mNumberChannels ? o.mNumberChannels : 1, base = channel;
+            channel += oc;
+            if (!o.mData) continue;
             memset(o.mData, 0, o.mDataByteSize);
-            if (!in || !in->mNumberBuffers || g == 0.f) continue;
-            const AudioBuffer& i = in->mBuffers[std::min(b, in->mNumberBuffers - 1)];
-            UInt32 ic = i.mNumberChannels ? i.mNumberChannels : 1, oc = o.mNumberChannels ? o.mNumberChannels : 1;
-            UInt32 frames = std::min(i.mDataByteSize / (4 * ic), o.mDataByteSize / (4 * oc));
-            const float* x = (const float*)i.mData;
+            if (!i || !i->mData || g == 0.f) continue;
+            UInt32 frames = std::min(i->mDataByteSize / (4 * ic), o.mDataByteSize / (4 * oc));
+            const float* x = (const float*)i->mData;
             float* y = (float*)o.mData;
-            for (UInt32 f = 0; f < frames; f++)
-                for (UInt32 c = 0; c < oc; c++)
-                    y[f * oc + c] = std::clamp(x[f * ic + std::min(c, ic - 1)] * g, -1.f, 1.f);
+            // Left and right on the device's first two channels, wherever its streams split;
+            // an interface's further outputs stay silent.
+            for (UInt32 c = 0; c < oc && base + c < 2; c++)
+                for (UInt32 f = 0; f < frames; f++)
+                    y[f * oc + c] = std::clamp(x[f * ic + std::min(base + c, ic - 1)] * g, -1.f, 1.f);
         }
     }
 
@@ -225,49 +235,67 @@ struct Tap {
 };
 
 std::mutex gLock;
-std::map<int, Tap*> gTaps;
+std::map<int, std::shared_ptr<Tap>> gTaps;  // a close never frees a tap mid-read
 int gNext = 1;
 
-Tap* find(int handle) {
+std::shared_ptr<Tap> find(int handle) {
     std::lock_guard<std::mutex> guard(gLock);
     auto it = gTaps.find(handle);
     return it == gTaps.end() ? nullptr : it->second;
 }
 
+// Leave the played device's own inputs off: replaying an app must not open a microphone.
+void onlyTapInput(AudioObjectID device, AudioDeviceIOProcID proc) {
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput);
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(device, &a, 0, NULL, &size) != noErr || !size) return;
+    std::vector<uint8_t> data(size);
+    auto* usage = (AudioHardwareIOProcStreamUsage*)data.data();
+    usage->mIOProc = (void*)proc;
+    if (AudioObjectGetPropertyData(device, &a, 0, NULL, &size, usage) != noErr || usage->mNumberStreams < 2) return;
+    for (UInt32 i = 0; i + 1 < usage->mNumberStreams; i++) usage->mStreamIsOn[i] = 0;
+    AudioObjectSetPropertyData(device, &a, 0, NULL, size, usage);
+}
+
 // Start a described tap on a private aggregate device at 48 kHz. play: the output device's
 // UID the tapped sound is played on again (through the tap's gain), or nil to only listen.
-int openTap(CATapDescription* description, NSString* play, bool keep, char* error, int capacity) {
+// source: instead of a tap (description nil), an input device whose first stream is played on.
+int openTap(CATapDescription* description, NSString* play, bool keep, char* error, int capacity,
+            NSString* source = nil) {
     if (@available(macOS 14.2, *)) {
     } else {
         return fail(error, capacity, @"macOS 14.2 이상이 필요합니다.");
     }
-    description.UUID = [NSUUID UUID];
-    description.privateTap = YES;
-    description.name = @"Audio Tower";
-    Tap* tap = new Tap();
+    auto tap = std::make_shared<Tap>();  // the IO block keeps it too, until the proc is gone
     tap->keep = keep;
-    OSStatus status = AudioHardwareCreateProcessTap(description, &tap->tap);
-    if (status != noErr) {
-        delete tap;
-        return fail(error, capacity, @"소리 탭을 만들지 못했습니다.", status);
-    }
+    OSStatus status = noErr;
     NSMutableDictionary* config = [@{
         @kAudioAggregateDeviceNameKey: @"Audio Tower Tap",
         @kAudioAggregateDeviceUIDKey: [[NSUUID UUID] UUIDString],
         @kAudioAggregateDeviceIsPrivateKey: @YES,
         @kAudioAggregateDeviceIsStackedKey: @NO,
-        @kAudioAggregateDeviceTapAutoStartKey: @YES,
-        @kAudioAggregateDeviceTapListKey: @[@{@kAudioSubTapDriftCompensationKey: @YES,
-                                              @kAudioSubTapUIDKey: description.UUID.UUIDString}],
     } mutableCopy];
+    if (description) {
+        description.UUID = [NSUUID UUID];
+        description.privateTap = YES;
+        description.name = @"Audio Tower";
+        status = AudioHardwareCreateProcessTap(description, &tap->tap);
+        if (status != noErr) return fail(error, capacity, @"소리 탭을 만들지 못했습니다.", status);
+        config[@kAudioAggregateDeviceTapAutoStartKey] = @YES;
+        config[@kAudioAggregateDeviceTapListKey] = @[@{@kAudioSubTapDriftCompensationKey: @YES,
+                                                       @kAudioSubTapUIDKey: description.UUID.UUIDString}];
+    }
     if (play.length) {
+        // The played device first: its streams lead both sides, so the sound to play is the
+        // last input stream and the device's own channels are the first outputs.
+        NSMutableArray* devices = [NSMutableArray arrayWithObject:@{@kAudioSubDeviceUIDKey: play}];
+        if (source) [devices addObject:@{@kAudioSubDeviceUIDKey: source, @kAudioSubDeviceDriftCompensationKey: @YES}];
         config[@kAudioAggregateDeviceMainSubDeviceKey] = play;
-        config[@kAudioAggregateDeviceSubDeviceListKey] = @[@{@kAudioSubDeviceUIDKey: play}];
+        config[@kAudioAggregateDeviceSubDeviceListKey] = devices;
     }
     status = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config, &tap->device);
     if (status != noErr) {
         tap->close();
-        delete tap;
         return fail(error, capacity, @"탭 장치를 만들지 못했습니다.", status);
     }
     if (!play.length) {  // listening only: ask for the app's rate; with an output its own rate stays
@@ -284,10 +312,10 @@ int openTap(CATapDescription* description, NSString* play, bool keep, char* erro
             tap->push(in, inTime);
             if (playing) tap->play(in, out);
         });
+    if (status == noErr && playing) onlyTapInput(tap->device, tap->proc);
     if (status == noErr) status = AudioDeviceStart(tap->device, tap->proc);
     if (status != noErr) {
         tap->close();
-        delete tap;
         return fail(error, capacity, @"탭을 시작하지 못했습니다.", status);
     }
     std::lock_guard<std::mutex> guard(gLock);
@@ -312,6 +340,32 @@ NSArray<NSNumber*>* processObjects(const int32_t* pids, int count) {
 }  // namespace
 
 AT_API int at_version(void) { return 1; }
+
+// Draw a PNG at the lower right of the app's Dock icon; length 0 shows the plain icon again.
+// Main thread only. Returns 1 when the Dock tile took it.
+AT_API int at_dock_badge(const char* png, int length) {
+    @autoreleasepool {
+        if (!NSApp || !NSThread.isMainThread) return 0;
+        NSDockTile* tile = NSApp.dockTile;
+        if (length <= 0) {
+            tile.contentView = nil;
+            [tile display];
+            return 1;
+        }
+        NSImage* badge = [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:length]];
+        NSImage* icon = NSApp.applicationIconImage;
+        if (!badge || !icon) return 0;
+        NSImage* whole = [NSImage imageWithSize:NSMakeSize(256, 256) flipped:NO
+                                 drawingHandler:^BOOL(NSRect) {
+            [icon drawInRect:NSMakeRect(0, 0, 256, 256)];
+            [badge drawInRect:NSMakeRect(154, 6, 96, 96)];
+            return YES;
+        }];
+        tile.contentView = [NSImageView imageViewWithImage:whole];
+        [tile display];
+        return 1;
+    }
+}
 
 // Seconds on the clock the taps stamp with (mach_absolute_time, as time.perf_counter).
 AT_API double at_now(void) { return hostSeconds(mach_absolute_time()); }
@@ -458,9 +512,18 @@ AT_API int at_tap_open_device(const char* uid, const int32_t* pids, int count, c
     }
 }
 
+// Play an input device on an output device as it is (최종 입력 듣기: the cable's capture side
+// on the earphones). Core Audio keeps the two clocks together.
+AT_API int at_link_open(const char* source_uid, const char* play_uid, char* error, int capacity) {
+    @autoreleasepool {
+        return openTap(nil, [NSString stringWithUTF8String:play_uid], false, error, capacity,
+                       [NSString stringWithUTF8String:source_uid]);
+    }
+}
+
 // Frames not read yet as interleaved stereo int16 at 48 kHz; returns the frame count.
 AT_API int at_tap_read(int handle, int16_t* out, int max_frames) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     if (!tap || !out || max_frames <= 0) return 0;
     uint64_t r = tap->read.load(), w = tap->written.load();
     if (tap->live.load() && w - r > (uint64_t)max_frames + 9600) {
@@ -468,6 +531,12 @@ AT_API int at_tap_read(int handle, int16_t* out, int max_frames) {
         // clocks drifted apart: keep 50 ms and let the rest go, so the delay never builds.
         r = w - (uint64_t)max_frames - 2400;
         tap->read.store(r);
+    }
+    if (tap->live.load()) {
+        // Blocks arrive and are read in different sizes on different clocks: start 30 ms
+        // behind, or every late block would be a click on the cable.
+        if (!tap->primed && w - r < (uint64_t)std::min(max_frames, 1024) + 1440) return 0;
+        tap->primed = w - r >= (uint64_t)max_frames;
     }
     int frames = (int)std::min<uint64_t>(w - r, (uint64_t)max_frames);
     for (int i = 0; i < frames; i++) {
@@ -480,16 +549,16 @@ AT_API int at_tap_read(int handle, int16_t* out, int max_frames) {
 }
 
 AT_API void at_tap_live(int handle, int live) {
-    if (Tap* tap = find(handle)) tap->live.store(live != 0);
+    if (std::shared_ptr<Tap> tap = find(handle)) tap->live.store(live != 0);
 }
 
 AT_API double at_tap_start_time(int handle) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     return tap ? tap->start.load() : 0.0;
 }
 
 AT_API int at_tap_alive(int handle) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     if (!tap || tap->device == kAudioObjectUnknown) return 0;
     // The device only runs while a tapped process plays, so "running" would read a quiet
     // moment as a dead capture: alive is the device still being there.
@@ -498,30 +567,30 @@ AT_API int at_tap_alive(int handle) {
 }
 
 AT_API uint64_t at_tap_dropped(int handle) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     return tap ? tap->dropped.load() : 0;
 }
 
 // Highest sample (0..1) since the last call.
 AT_API float at_tap_peak(int handle) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     return tap ? tap->peak.exchange(0.f) : 0.f;
 }
 
 // Sum of squared samples and their count since the tap started (the caller keeps a window).
 AT_API void at_tap_energy(int handle, double* energy, uint64_t* samples) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     if (energy) *energy = tap ? tap->energy.load() : 0.0;
     if (samples) *samples = tap ? tap->samples.load() : 0;
 }
 
 AT_API void at_tap_gain(int handle, float gain) {
-    Tap* tap = find(handle);
+    std::shared_ptr<Tap> tap = find(handle);
     if (tap) tap->gain.store(std::max(0.f, gain));
 }
 
 AT_API void at_tap_close(int handle) {
-    Tap* tap = nullptr;
+    std::shared_ptr<Tap> tap;
     {
         std::lock_guard<std::mutex> guard(gLock);
         auto it = gTaps.find(handle);
@@ -530,5 +599,4 @@ AT_API void at_tap_close(int handle) {
         gTaps.erase(it);
     }
     tap->close();
-    delete tap;
 }

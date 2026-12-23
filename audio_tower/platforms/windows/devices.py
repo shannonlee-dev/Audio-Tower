@@ -133,3 +133,6 @@ def virtual_input(name):
 
 def preferred_virtual_output(name):
     return name.casefold().startswith("cable input")
+
+
+software_mirror = False  # the native engine plays both outputs, or neither

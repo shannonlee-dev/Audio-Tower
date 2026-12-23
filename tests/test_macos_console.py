@@ -79,6 +79,122 @@ class Gains(unittest.TestCase):
             self.assertEqual(Controls(store=store).gains(), {})
 
 
+class Recording(unittest.TestCase):
+    """macOS' screen recording takes one microphone and no app's sound."""
+
+    def tags(self, mic, voice=False, chrome=False, chat="unknown", all_audio=False):
+        from audio_tower.ui.routing import MIC_ONLY, record_rows
+        return [tag for tag, _ in record_rows(all_audio, mic, voice, chrome, chat,
+                                              saved=(MIC_ONLY, "미확인"))]
+
+    def test_only_what_reaches_the_picked_microphone_is_in_the_video(self):
+        out = "제외"
+        self.assertEqual(self.tags("off", True, True, all_audio=True), [out] * 5)
+        self.assertEqual(self.tags("raw", chrome=True), [out, out, "포함", out, out])
+        self.assertEqual(self.tags("cable", True, True), [out, out, "포함", "포함", out])
+        self.assertEqual(self.tags("cable", True, True, "browser"), [out, "포함", "포함", "포함", out])
+        self.assertEqual(self.tags("cable", True, False, "same", True), [out, out, "포함", out, out])
+
+
+class FakeStream:
+    def __init__(self, **options):
+        self.options, self.active = options, False
+
+    def start(self):
+        self.active = True
+
+    def stop(self):
+        self.active = False
+
+    close = stop
+
+
+class SecondOutput(unittest.TestCase):
+    """core.monitor.Mirror: the voice on a second output, block sizes and clocks apart."""
+
+    def mirror(self, channels=2, source=1):
+        from types import SimpleNamespace
+
+        from audio_tower.core.monitor import Mirror
+        audio = SimpleNamespace(query_devices=lambda: [{"max_output_channels": channels}],
+                                RawOutputStream=lambda **options: FakeStream(**options))
+        return Mirror(audio, 0, 48000, source, None, {"latency": (0.005, 0.006), "blocksize": 128})
+
+    def pull(self, mirror, frames):
+        out = bytearray(frames * 2 * mirror.channels)
+        mirror._render(memoryview(out), frames, None, None)
+        return bytes(out)
+
+    def test_waits_for_its_cushion_then_plays_every_sample_in_order(self):
+        from array import array
+        mirror = self.mirror()
+        self.assertEqual(mirror.stream.options["latency"], 0.006)
+        sent = array("h", range(1, 4801))
+        heard = b""
+        for start in range(0, 4800, 128):
+            mirror.push(sent[start:start + 128].tobytes())
+            heard += self.pull(mirror, 128)
+        samples = [v for v in memoryview(heard).cast("h")[::2]]
+        first = samples.index(1)
+        self.assertGreaterEqual(first, 960)
+        self.assertEqual(samples[first:], list(range(1, len(samples) - first + 1)))
+
+    def test_what_piles_up_is_dropped_and_a_dry_queue_is_silent(self):
+        mirror = self.mirror()
+        for _ in range(100):
+            mirror.push(b"\1\0" * 480)
+        self.assertLessEqual(len(mirror.data), 4 * mirror.cushion)
+        while mirror.data:
+            self.pull(mirror, 480)
+        self.assertEqual(self.pull(mirror, 480), bytes(480 * 4))
+        self.assertFalse(mirror.primed)
+
+
+class Share(unittest.TestCase):
+    def test_level_and_gain_of_what_is_sent(self):
+        from unittest.mock import patch
+
+        from audio_tower.platforms.macos import stereo
+
+        class Source:
+            gain, now, running = 0.0, 0, False
+
+            def set_gain(self, gain):
+                self.gain = gain
+
+            def start(self):
+                self.running = True
+
+            def stop(self):
+                self.running = False
+
+            def alive(self):
+                return self.running
+
+            def meter(self):  # a constant half scale
+                return 1, 0.5, 0.25 * self.now, self.now
+
+        source = Source()
+        send = stereo.StereoSend(source, None)
+        send.gain = 0.5
+        with patch.object(stereo, "_uid", return_value=None), self.assertRaises(OSError):
+            send.start(1)
+        self.assertFalse(send.active)
+        clock = [100.0]
+        with patch.object(stereo, "_uid", return_value="BlackHole2ch_UID"), \
+                patch.object(stereo.time, "monotonic", side_effect=lambda: clock[0]):
+            send.start(1)
+            self.assertEqual((source.uid, source.gain), ("BlackHole2ch_UID", 0.5))
+            self.assertTrue(send.healthy())
+            for _ in range(5):
+                self.assertEqual(send.peak, 0.25)
+                clock[0] += 1
+                source.now += 96000
+            self.assertAlmostEqual(send.level.db, -12.04, 1)
+        send.stop()
+        self.assertFalse(send.active or source.running)
+
+
 class Words(unittest.TestCase):
     def setUp(self):
         self.addCleanup(words.use, [])
@@ -92,6 +208,7 @@ class Words(unittest.TestCase):
         self.assertEqual(words.say("VB-CABLE을 찾지 못했습니다."), "BlackHole을 찾지 못했습니다.")
         self.assertEqual(words.say("받는 앱의 입력을 CABLE Output으로 고르세요."),
                          "받는 앱의 입력을 BlackHole로 고르세요.")
+        self.assertEqual(words.say("녹음 종료 (Ctrl+S, Ctrl+Shift+X)"), "녹음 종료 (⌘S, ⇧⌘X)")
         self.assertNotIn("Game Bar", words.say("Game Bar에서 확인"))
         for written, said in PAIRS:
             for word in ("Windows", "VB-CABLE", "Game Bar", "CABLE Output", "CABLE Input"):

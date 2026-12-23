@@ -3,6 +3,10 @@ system, its settings, and BlackHole where Windows has VB-CABLE. Data only, so th
 can read it before any screen is imported."""
 
 PAIRS = [
+    # Keys as a Mac's keyboard names them (Qt's Control is ⌘ here).
+    ("Ctrl+Shift+", "⇧⌘"),
+    ("Ctrl+", "⌘"),
+    ("Alt+", "⌥"),
     # The virtual cable: BlackHole 2ch is one device that is both ends.
     ("VB-Audio 사이트에서 설치하세요.",
      "existential.audio에서 BlackHole 2ch를 설치하세요(무료, 터미널에서는 brew install blackhole-2ch)."),

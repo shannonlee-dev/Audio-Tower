@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+from ..words import say
 from ..config import load_scenes, save_scenes
 from ..core.routes import bare_name
 from ..core.scenes import (
@@ -541,7 +542,7 @@ class SceneBook:
         """Ctrl+Shift+N: the scene in that slot; an empty slot says so."""
         name = self.in_slot(slot)
         if not name:
-            return f"{shortcut(slot) or f'Ctrl+Shift+{slot}'}에 저장된 장면이 없습니다."
+            return f"{shortcut(slot) or say(f'Ctrl+Shift+{slot}')}에 저장된 장면이 없습니다."
         return self.recall(desk, name)
 
     def recall(self, desk, name) -> str:

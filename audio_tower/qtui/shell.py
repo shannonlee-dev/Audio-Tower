@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..words import say
 from ..core.scenes import SHORTCUTS, shortcut
 from ..ui.routing import obj, subject
 from . import theme
@@ -305,7 +306,7 @@ class Sidebar(QWidget):
         column.addWidget(head)
         self.items: dict[str, SideItem] = {}
         for number, (key, text, action) in enumerate(views, 1):
-            item = SideItem(key, text, getattr(owner, action), f"Ctrl+{number}")
+            item = SideItem(key, text, getattr(owner, action), say(f"Ctrl+{number}"))
             column.addWidget(item)
             column.addSpacing(2)
             self.items[key] = item
@@ -569,7 +570,7 @@ class SceneButton(QPushButton):
 
     def _describe(self) -> None:
         if not self.name:
-            tip = "장면: 저장한 설정을 한 번에 불러옵니다 (Ctrl+Shift+1~4)"
+            tip = say("장면: 저장한 설정을 한 번에 불러옵니다 (Ctrl+Shift+1~4)")
         elif self.changed:
             lines = [f"‘{self.name}’에서 바뀐 설정", *self.drift] if self.drift else [
                 f"장면 ‘{self.name}’{obj(self.name)} 불러온 뒤 직접 바꾼 설정이 있습니다"]

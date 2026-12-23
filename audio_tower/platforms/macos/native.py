@@ -58,12 +58,11 @@ def chrome_pids():
     return {p["pid"] for p in coreaudio.processes() if apps.app_of(p)[0] == "chrome"}
 
 
-class ChromeCapture(LoopbackCapture):
-    """Chrome's own sound alone, never the system mix, read as it plays (공유 forwards it to
-    the cable, 키 찾기 listens to it). Core Audio only knows a process once it has opened
-    audio and Chrome's audio runs in a helper that comes and goes, so a watcher thread taps
-    Chrome's audio processes whenever their set changes: sharing can be switched on before
-    Chrome plays anything, as on Windows, and reads are silent until it does."""
+class ChromeTap(LoopbackCapture):
+    """Follows Chrome's own sound alone, never the system mix. Core Audio only knows a process
+    once it has opened audio and Chrome's audio runs in a helper that comes and goes, so a
+    watcher thread taps Chrome's audio processes whenever their set changes: it can be
+    switched on before Chrome plays anything, as on Windows."""
 
     def __init__(self):
         super().__init__()
@@ -71,13 +70,14 @@ class ChromeCapture(LoopbackCapture):
         self._watch = None
         self._stopped = threading.Event()
 
+    def _make(self, pids):
+        raise NotImplementedError
+
     def _attach(self):
         pids = chrome_pids()
         if pids == self._pids:
             return
-        tap = coreaudio.Tap.of_processes(sorted(pids)) if pids else None
-        if tap is not None:
-            tap.set_live()
+        tap = self._make(sorted(pids)) if pids else None
         old, self._tap, self._pids = self._tap, tap, pids
         if tap is not None:
             self.start_time = tap.start_time()
@@ -100,8 +100,8 @@ class ChromeCapture(LoopbackCapture):
                 pass  # Chrome's helper left between the list and the tap: next pass
 
     def alive(self):
-        watch = self._watch
-        return watch is not None and watch.is_alive() and (self._tap is None or self._tap.alive())
+        watch, tap = self._watch, self._tap
+        return watch is not None and watch.is_alive() and (tap is None or tap.alive())
 
     def stop(self):
         self._stopped.set()
@@ -112,10 +112,46 @@ class ChromeCapture(LoopbackCapture):
         self._pids = set()
 
 
+class ChromeCapture(ChromeTap):
+    """Chrome's sound to read as it plays (키 찾기); silent while Chrome is."""
+
+    def _make(self, pids):
+        tap = coreaudio.Tap.of_processes(pids)
+        tap.set_live()
+        return tap
+
+
+class ChromeShare(ChromeTap):
+    """Chrome's sound played on the cable by Core Audio itself, at gain. PortAudio cannot do
+    this beside the voice: its streams of one process on one device change each other's
+    buffers, and the cable then clicks."""
+
+    def __init__(self, uid=""):
+        super().__init__()
+        self.uid, self.gain = uid, 0.0
+
+    def _make(self, pids):
+        tap = coreaudio.Tap.of_processes(pids, play=self.uid)
+        tap.set_gain(self.gain)
+        return tap
+
+    def set_gain(self, gain):
+        self.gain = gain
+        tap = self._tap
+        if tap is not None:
+            tap.set_gain(gain)
+
+    def meter(self):
+        """(tap identity, peak since the last call, energy, samples), before the gain."""
+        tap = self._tap
+        return (tap.handle, tap.peak(), *tap.energy()) if tap is not None else (0, 0.0, 0.0, 0)
+
+
 class NativeMonitor:
     """The slot the Windows build fills with its WASAPI engine. macOS monitors through
     PortAudio (core.monitor's own path, with platforms.macos.devices' small buffers), so every
-    start here declines and the monitor falls back to it."""
+    start here declines and the monitor falls back to it (동시 듣기 included: the monitor plays
+    its second output itself, platforms.macos.devices.software_mirror)."""
 
     exclusive_input = False
     running = False

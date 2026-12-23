@@ -160,7 +160,7 @@ VIEWS = (("map", "소리 길", "show_map"), ("mixer", "앱별 믹서", "show_mix
          ("video", "녹화 소리", "show_video"), ("studio", "녹음실", "show_studio"),
          ("keyfind", "키 찾기", "show_keyfind"))
 STOP_TEXT = "모두 중지"
-STOP_TIP = f"{STOP_PARTS}를 모두 끕니다 (Ctrl+Shift+X)"
+STOP_TIP = say(f"{STOP_PARTS}를 모두 끕니다 (Ctrl+Shift+X)")
 LISTEN_TEXT = "최종 입력 듣기"
 # Two engines, each named by what it does wherever it is mentioned: 튠 엔진 is ta_tune.dll
 # (tune, low-latency listening, the virtual mic and the Chrome share), 볼륨 엔진 is the
@@ -2296,7 +2296,7 @@ class Console:
         if app.clip_until > time.monotonic():
             hint = "마이크 입력이 너무 큽니다. 마이크 또는 오디오 인터페이스의 음량을 낮추세요."
         elif app.state == "recording":
-            hint = "녹음 중입니다. 녹음실에서 저장하거나 Ctrl+S를 누르세요."
+            hint = say("녹음 중입니다. 녹음실에서 저장하거나 Ctrl+S를 누르세요.")
         elif causes:
             _cause, hint, hint_tone = causes[0]
         elif sent or app.dual or app.is_cable(v.monitor_output.get()):

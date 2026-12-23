@@ -51,6 +51,11 @@ def monitor_options():
     return {"latency": (0.005, 0.005), "blocksize": 128}
 
 
+# There is no native engine here to hear the voice on two devices: the PortAudio monitor plays
+# its second output itself (core.monitor.Mirror).
+software_mirror = True
+
+
 def feedback_risk(output):
     """Speakers play the monitored voice back into the microphone. Core Audio names a Mac's
     own output "MacBook Pro Speakers" (스피커 in Korean)."""

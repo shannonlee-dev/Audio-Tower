@@ -20,11 +20,9 @@ def set_default(key):
 
 
 def stereo(audio, enabled):
+    from .native import ChromeCapture, ChromeShare
     from .stereo import StereoSend
-    if not enabled:
-        return StereoSend(audio, None)
-    from .native import ChromeCapture
-    return StereoSend(audio, ChromeCapture())
+    return StereoSend(ChromeShare() if enabled else None, ChromeCapture)
 
 
 def preview(audio):
@@ -95,9 +93,19 @@ def open_settings(page):
 
 
 def saved_settings():
-    """Windows stores Game Bar's capture switches; macOS has no such setting to read."""
-    return "미확인", "미확인"
+    """Windows stores Game Bar's capture switches. macOS' screen recording has none to read: it
+    takes the microphone picked in its 옵션 menu and no app's sound (routing.MIC_ONLY)."""
+    return "마이크만", "미확인"
+
+
+record_shortcuts = ((("⇧", "⌘", "5"), "화면 기록 열기"), (("⌃", "⌘", "esc"), "녹화 종료"))
 
 
 def capture(base, monitor):
     return None  # the PortAudio monitor never owns the microphone exclusively
+
+
+def taskbar():
+    """The Dock icon's badge (the 상태 ring seen from another app)."""
+    from .dock import Dock
+    return Dock()

@@ -12,6 +12,7 @@ from ..ui.routing import (
     CAPTURE_AUDIO_OFF,
     CAPTURE_UNKNOWN,
     ENGINE_DETAIL,
+    MIC_ONLY,
     NO_CABLE,
     NO_ENGINE,
     blockers,
@@ -70,6 +71,8 @@ def saved_text(audio, mic):
     # Windows' own two switches (GameDVR AudioCaptureEnabled, MicrophoneCaptureEnabled), read
     # as what Windows captures, beside the "Windows 캡처 설정" button that opens them: a
     # setting of a different kind from the page's per-recording picks (녹음할 오디오, 녹화 마이크).
+    if audio == MIC_ONLY:
+        return "마이크 소리만"
     return f"소리 {audio}, 마이크 {mic}"
 
 
@@ -268,7 +271,7 @@ class GameBar:
         # 게임으로 돌아가서: the Game Bar shortcuts as keycaps.
         section(column, "게임으로 돌아가서")
         group = Group()
-        for keys, what in SHORTCUTS:
+        for keys, what in getattr(getattr(desk, "services", None), "record_shortcuts", None) or SHORTCUTS:
             _row, line = group_line(group)
             line.addWidget(Text(what), 1)
             line.addWidget(keycaps(keys))
@@ -388,6 +391,8 @@ class GameBar:
                 note = say("Game Bar 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다.")
         elif mic == "raw" and app.monitor_on and app.monitor.using_native:
             note, tone = "마이크를 Audio Tower가 독점 중이면 원본 녹음이 안 될 수 있습니다.", "amber"
+        if self.captured[0] == MIC_ONLY:
+            audio = "앱 소리: 담지 않음"
         self.guide_audio.configure(text=audio)
         self.guide_mic.configure(text=f"녹화 마이크: {source}")
         self.warning.configure(text=note, tone=tone)

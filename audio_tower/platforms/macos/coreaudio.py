@@ -32,6 +32,8 @@ def lib():
                                       ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         found.at_tap_open_device.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int32), ctypes.c_int,
                                              ctypes.c_char_p, ctypes.c_int]
+        found.at_dock_badge.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        found.at_link_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         found.at_tap_read.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         found.at_tap_start_time.restype = ctypes.c_double
         found.at_tap_dropped.restype = ctypes.c_uint64
@@ -103,6 +105,11 @@ class Tap:
         """What the output device plays, but the processes in without (pids)."""
         pids = sorted(without)
         return cls._open(lib().at_tap_open_device, uid.encode(), (ctypes.c_int32 * len(pids))(*pids), len(pids))
+
+    @classmethod
+    def link(cls, source, play):
+        """An input device played on an output device (UIDs), drift compensated."""
+        return cls._open(lib().at_link_open, source.encode(), play.encode())
 
     def read(self, max_frames: int = 9600) -> bytes:
         buffer = (ctypes.c_int16 * (max_frames * self.CHANNELS))()

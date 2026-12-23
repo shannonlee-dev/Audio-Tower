@@ -56,7 +56,7 @@ HELP_ROWS = [
     ("소리 길", "왼쪽에서 난 소리가 가운데를 거쳐 오른쪽에서 들립니다. 점선은 꺼진 길입니다."),
     ("키 찾기", "Chrome 반주를 키가 확실해질 때까지 듣고 찾습니다. 녹음실 비트 키에 넣을 수 있습니다."),
     ("장면", "툴바의 장면 메뉴에서 장치와 송출 설정을 저장하고 불러옵니다. 튠은 바뀌지 않습니다."),
-    ("녹음 파일", "녹음실의 저장 위치에 남습니다. Ctrl+O로 그 폴더를 엽니다."),
+    ("녹음 파일", say("녹음실의 저장 위치에 남습니다. Ctrl+O로 그 폴더를 엽니다.")),
 ]
 
 
@@ -85,6 +85,11 @@ class KeyGroup(list):
     def __init__(self, title, keys=()):
         super().__init__(keys)
         self.title = title
+
+
+def said(group):
+    """A group with its keys as this platform's keyboard names them (audio_tower.words)."""
+    return KeyGroup(group.title, [(say(key), say(action)) for key, action in group])
 
 
 class RecorderApp:
@@ -274,7 +279,7 @@ class RecorderApp:
         if console:
             moves.append(("화살표", say("소리 길의 연결선과 Windows 장치 사이 이동")))
         if console:
-            return [HELP_ROWS, app, keys, moves]
+            return [HELP_ROWS, *(said(group) for group in (app, keys, moves))]
         # The studio alone (macOS): the keys as that keyboard names them.
         from ..qtui.kit import key_text
         return [[(key_text(key), key_text(action)) for key, action in group]

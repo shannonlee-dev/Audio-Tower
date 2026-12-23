@@ -1,8 +1,14 @@
-"""Forward Chrome's tap to the virtual cable, and play the cable back for 최종 입력 듣기."""
+"""Forward Chrome's tap to the virtual cable, and play the cable back for 최종 입력 듣기. Both
+run inside Core Audio (coreaudio.Tap), beside the monitor's PortAudio stream."""
 
-from ...core.levels import PcmLevel
-from ...core.pcm import audioop
+import math
+import threading
+import time
+from collections import deque
+
+from ...core.levels import dbfs
 from ...core.routes import is_cable, is_cable_source
+from . import coreaudio
 
 
 def cable_output(audio):
@@ -10,75 +16,149 @@ def cable_output(audio):
                  if d.get("max_output_channels", 0) >= 2 and is_cable(d["name"].strip())), None)
 
 
-class StereoSend:
-    """Core Audio sums this stream and the voice stream on the cable."""
+def _uid(match, side):
+    return next((d["uid"] for d in coreaudio.devices() if d[side] >= 2 and match(d["name"].strip())), None)
 
-    def __init__(self, audio, capture):
-        self.audio = audio
-        self.capture = capture
-        self.stream = None
-        self.level = PcmLevel()
-        self.gain = 0.35
-        self.peak = 0.0
-        self.failed = False
-        self.tap = None  # 키 찾기's listener: each block as captured, before the gain
+
+class ShareLevel:
+    """dBFS of what the share sent in the last three seconds, or None before it runs."""
+
+    WINDOW = 3.0
+
+    def __init__(self):
+        self.db = None
+        self._blocks = deque()  # (time, seconds, energy * seconds), after the gain
+        self._last = None  # (tap, samples, energy, time)
+
+    def push(self, handle, energy, samples, gain, now):
+        last, self._last = self._last, (handle, samples, energy, now)
+        if last is None:
+            return
+        span, power = now - last[3], 0.0  # nothing plays: the tap stands still, silence
+        if last[0] == handle and samples > last[1]:
+            power = max(0.0, energy - last[2]) / (samples - last[1]) * gain * gain
+        self._blocks.append((now, span, power * span))
+        while len(self._blocks) > 1 and self._blocks[0][0] <= now - self.WINDOW:
+            self._blocks.popleft()
+        total = sum(b[1] for b in self._blocks)
+        self.db = dbfs(math.sqrt(sum(b[2] for b in self._blocks) / total)) if total else None
+
+
+class StereoSend:
+    """Core Audio sums this sound and the voice stream on the cable."""
+
+    METER_S = 0.05
+
+    def __init__(self, share, listener):
+        self.share = share
+        self._listener = listener  # makes a capture for 키 찾기 while the share runs
+        self._active = False
+        self._gain = 0.35
+        self.level = ShareLevel()
+        self._peak = 0.0
+        self._read_at = 0.0
+        self._pump = None  # (stop event, thread) feeding tap
 
     @property
     def active(self):
-        return self.stream is not None
+        return self._active
+
+    @property
+    def gain(self):
+        return self._gain
+
+    @gain.setter
+    def gain(self, value):
+        self._gain = value
+        if self.share is not None:
+            self.share.set_gain(value)
+
+    def _meter(self):
+        now = time.monotonic()
+        if self._active and now - self._read_at >= self.METER_S:
+            self._read_at = now
+            handle, peak, energy, samples = self.share.meter()
+            self._peak = min(1.0, peak * self._gain)
+            self._level.push(handle, energy, samples, self._gain, now)
+
+    @property
+    def peak(self):
+        self._meter()
+        return self._peak
+
+    @property
+    def level(self):
+        self._meter()
+        return self._level
+
+    @level.setter
+    def level(self, value):
+        self._level = value
 
     def healthy(self):
-        return (not self.failed and self.capture.alive() and self.stream.active
-                and not self.capture.dropped())
+        return self._active and self.share.alive()
 
     def start(self, device):
-        if self.active:
+        if self._active:
             return
-        self.failed = False
-        self.level = PcmLevel()
-        self.capture.start()
-        try:
-            self.stream = self.audio.RawOutputStream(
-                device=device, samplerate=48000, channels=2, dtype="int16",
-                blocksize=960, latency="low", callback=self._render)
-            self.stream.start()
-        except Exception:
-            self._release()
-            raise
+        uid = _uid(is_cable, "outputs")
+        if uid is None:
+            raise OSError("가상 케이블을 찾지 못했습니다.")
+        self.share.uid = uid
+        self.share.set_gain(self._gain)
+        self.share.start()
+        self.level, self._read_at, self._active = ShareLevel(), 0.0, True
 
-    def _render(self, out, frames, _time, _status):
-        try:
-            data = self.capture.read(frames)
-            tap = self.tap
-            if tap is not None and data:
-                tap(data)
-            data = audioop.mul(data, 2, self.gain)
-            self.peak = audioop.max(data, 2) / 32768
-            out[:] = data.ljust(frames * 4, b"\0")
-            self.level.push(out, frames, 48000)
-        except Exception:
-            out[:] = bytes(frames * 4)
-            self.failed = True
+    @property
+    def tap(self):
+        """키 찾기's listener: Chrome's blocks as captured, before the gain."""
+        return self._pump[2] if self._pump else None
 
-    def _release(self):
-        stream, self.stream = self.stream, None
-        try:
-            if stream is not None:
-                stream.close()
-        finally:
-            self.capture.stop()
-            self.peak = 0.0
+    @tap.setter
+    def tap(self, put):
+        pump, self._pump = self._pump, None
+        if pump is not None:
+            pump[0].set()
+            pump[1].join(1.5)
+        if put is None:
+            return
+        capture, stop = self._listener(), threading.Event()
+        capture.start()
+
+        def run():
+            try:
+                while not stop.wait(0.02):
+                    while data := capture.read():
+                        put(data)
+            finally:
+                capture.stop()
+
+        thread = threading.Thread(target=run, name="Chrome listener", daemon=True)
+        self._pump = (stop, thread, put)
+        thread.start()
 
     def stop(self):
-        if self.active:
-            self._release()
+        if self._active:
+            self._active = False
+            self.share.stop()
+            self._peak = 0.0
+
+
+class _Link:
+    """The preview's running copy, as the pages ask for it (.active)."""
+
+    def __init__(self, tap):
+        self.tap = tap
+
+    @property
+    def active(self):
+        return self.tap.alive()
 
 
 class CablePreview:
     """Unity-gain copy of the virtual mic's capture side to one physical output."""
 
     def __init__(self, audio):
-        self.audio = audio
         self.stream = None
         self.target = ""
 
@@ -86,34 +166,17 @@ class CablePreview:
     def active(self):
         return self.stream is not None
 
-    @staticmethod
-    def _copy(indata, outdata, frames, time_info, status):
-        outdata[:] = indata
-
     def start(self, target):
         if self.active:
             return
-        source = output = None
-        for index, device in enumerate(self.audio.query_devices()):
-            name = device["name"].strip()
-            if is_cable_source(name) and device.get("max_input_channels", 0) >= 2:
-                source = index
-            if name == target and not is_cable(name) and device.get("max_output_channels", 0) >= 2:
-                output = index
+        source = _uid(is_cable_source, "inputs")
+        output = _uid(lambda name: name == target and not is_cable(name), "outputs")
         if source is None or output is None:
             raise ValueError("가상 케이블과 실제 스테레오 출력 장치를 확인하세요.")
-        stream = self.audio.RawStream(device=(source, output), channels=2, samplerate=48000,
-                                      dtype="float32", latency=(0.005, 0.005), blocksize=128,
-                                      callback=self._copy)
-        try:
-            stream.start()
-        except Exception:
-            stream.close()
-            raise
-        self.stream, self.target = stream, target
+        self.stream, self.target = _Link(coreaudio.Tap.link(source, output)), target
 
     def stop(self):
         stream, self.stream = self.stream, None
         self.target = ""
         if stream is not None:
-            stream.close()
+            stream.tap.close()
