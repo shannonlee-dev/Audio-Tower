@@ -9,6 +9,7 @@ glyphs, and the capsule status tags.
 
 from __future__ import annotations
 
+from ..words import say
 import math
 import time
 
@@ -70,7 +71,7 @@ NO_SINK = "증폭에는 여분의 출력 장치가 필요합니다."
 RESET_TEXT, UNDO_TEXT = "증폭 모두 해제", "다시 켜기"
 RESET_TIP = "모든 앱의 추가 증폭을 100%로 되돌립니다"
 UNDO_TIP = "방금 해제한 증폭을 다시 켭니다"
-WAITING = "Volume Booster 연결 중"
+WAITING = say("Volume Booster 연결 중")
 # Every word the state column says, so its ring keeps one place (kit.PlayState).
 STATE_WORDS = ("재생 중", "음소거", "대기", "증폭 중", "앱 종료됨", "오류")
 
@@ -660,7 +661,7 @@ class AppMixer:
         captions.setSpacing(SPACING)
         title = Text("앱", size=TITLE, weight="semibold")
         labels = [title] + [Text(t, tone="quiet", size=11, weight="semibold")
-                            for t in ("", "Windows 음량", "추가 증폭", "상태")]
+                            for t in ("", say("Windows 음량"), "추가 증폭", "상태")]
         labels[-1].setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for label in labels[:-1]:
             label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -679,7 +680,7 @@ class AppMixer:
         self.list.addWidget(self.empty)
         column.addWidget(board)
         column.addSpacing(8)
-        column.addWidget(footnote(f"Windows가 앱별 음량과 음소거를 기억합니다. {BOOST_RULE}"))
+        column.addWidget(footnote(say(f"Windows가 앱별 음량과 음소거를 기억합니다. {BOOST_RULE}")))
 
         # 추가 증폭: where the boosted sound ends up, and the spare device it goes through.
         # For a while after it clears the boosts, the same button puts them back (as 모두 중지
@@ -706,7 +707,8 @@ class AppMixer:
         self.route.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.route.configure(text=WAITING)
         line.addWidget(self.route, 1)
-        _row, line = group_line(group, Glyph("speaker", name="증폭에 쓸 여분 장치"))
+        self.sink_row, line = group_line(group, Glyph("speaker", name="증폭에 쓸 여분 장치"))
+        self.sink_rule = group.list.itemAt(group.list.count() - 2).widget()  # the line above it
         line.addWidget(Text("증폭에 쓸 여분 장치"), 1)
         self.sink = Combo()
         self.sink.setAccessibleName("증폭에 쓸 여분 장치")
@@ -746,6 +748,8 @@ class AppMixer:
         """The first boost mutes a whole device: say which, once per device, before it does.
         A boost already running has muted it, so a second app asks nothing."""
         sink = (self.host.state.get("Sink") or {}).get("Name", "")
+        if self.host.state.get("Direct"):
+            return True  # boosted on the app's own device: nothing is muted
         if self.controls.apps or not sink or sink in self.agreed:
             return True
         sheet = Sheet(self.frame, f"증폭하면 {device_label(sink)} 장치가 음소거됩니다",
@@ -975,7 +979,13 @@ class AppMixer:
                                     if d[0] == self.controls.sink), 0))
         if self.undo and (error or not sink):
             self.clear_undo()  # nothing to boost through any more
-        self.note.configure(text=error or (
+        # A platform that boosts an app where it already plays (state "Direct") has no spare
+        # device to choose, and mutes none.
+        direct = bool(state.get("Direct"))
+        if self.sink_row.isHidden() != direct:
+            self.sink_row.setVisible(not direct)
+            self.sink_rule.setVisible(not direct)
+        self.note.configure(text=error or "" if direct else error or (
             f"증폭하는 동안 {device_label(sink['Name'])} 장치는 음소거됩니다. 지금 듣지 않는 장치인지 확인하세요."
             if sink else NO_SINK), tone="red" if error else "amber")
         apps = {a["Key"]: a for a in state.get("Apps") or []}

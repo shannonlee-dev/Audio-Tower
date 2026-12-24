@@ -11,6 +11,6 @@ def select_platform(name: str | None = None) -> Platform:
         from .platforms.windows import console, desktop, devices
         return Platform(desktop, devices, console)
     if name == "darwin":
-        from .platforms.macos import desktop, devices
-        return Platform(desktop, devices)
+        from .platforms.macos import console, desktop, devices
+        return Platform(desktop, devices, console)
     raise OSError(f"Audio Tower supports Windows and macOS ({name}).")

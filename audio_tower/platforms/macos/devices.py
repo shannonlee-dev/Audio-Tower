@@ -15,7 +15,8 @@ def virtual_input(name):
 def _choices(audio, kind):
     hosts = audio.query_hostapis()
     devices = [(i, d) for i, d in enumerate(audio.query_devices())
-               if d.get("max_" + kind + "_channels", 0) > 0]
+               if d.get("max_" + kind + "_channels", 0) > 0
+               and d["name"].strip() != "Audio Tower Tap"]  # a running tap's private device
     if not devices:
         return [], -1
     host = hosts[devices[0][1]["hostapi"]]
@@ -48,6 +49,11 @@ def monitor_options():
     119 + 21 ms). A 5 ms request in 128-frame blocks gives 44 + 21 ms with no dropped block
     while the tuner runs in the callback; 64-frame blocks did drop some."""
     return {"latency": (0.005, 0.005), "blocksize": 128}
+
+
+# There is no native engine here to hear the voice on two devices: the PortAudio monitor plays
+# its second output itself (core.monitor.Mirror).
+software_mirror = True
 
 
 def feedback_risk(output):

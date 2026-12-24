@@ -4,6 +4,7 @@ buttons at the bottom right in macOS order: the default one, filled, always righ
 
 from __future__ import annotations
 
+from ..words import say
 import errno
 import logging
 import re
@@ -34,8 +35,8 @@ LOG = logging.getLogger("audio_tower")
 # Windows Core Audio results the app meets, in words (Windows SDK audioclient.h, winerror.h).
 HRESULTS = {
     "88890004": "장치가 분리되었거나 꺼졌습니다.",
-    "80070490": "Windows에서 장치를 찾을 수 없습니다.",
-    "80070005": "Windows가 이 변경을 허용하지 않았습니다.",
+    "80070490": say("Windows에서 장치를 찾을 수 없습니다."),
+    "80070005": say("Windows가 이 변경을 허용하지 않았습니다."),
 }
 _HANGUL = re.compile("[\uac00-\ud7a3]")
 
@@ -59,8 +60,8 @@ def explain(exc, action, log=True) -> tuple[str, str]:
         cause = "WAV 파일이 손상되었거나 지원하지 않는 형식입니다."
     elif type(exc).__name__ == "PortAudioError":
         cause = "오디오 장치를 열지 못했습니다."
-    elif raw.startswith("Windows Audio"):
-        cause = HRESULTS.get(code.group(1).upper() if code else "", "Windows 오디오가 요청을 처리하지 못했습니다.")
+    elif raw.startswith(say("Windows Audio")):
+        cause = HRESULTS.get(code.group(1).upper() if code else "", say("Windows 오디오가 요청을 처리하지 못했습니다."))
     elif _HANGUL.search(raw) and not raw.startswith("["):
         # Written by the app ("Chrome 창을 먼저 열고 다시 켜세요."): its Korean lines are the
         # message; lines in the system's words (device lists, codes) are the detail.
@@ -519,8 +520,8 @@ def output_action(choose):
         try:
             choose()
         except OSError as exc:
-            text, detail = explain(exc, "Windows 설정 → 시스템 → 소리를 직접 여세요.")
-            notice(None, "Windows 소리 설정", text, "warning", detail)
+            text, detail = explain(exc, say("Windows 설정 → 시스템 → 소리를 직접 여세요."))
+            notice(None, say("Windows 소리 설정"), text, "warning", detail)
 
     return ("출력 장치 고르기", run)
 

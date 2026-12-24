@@ -1,5 +1,6 @@
 """Windows 장치: every Windows input and output as a Settings-style grouped list."""
 
+from ..words import say
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QScrollArea, QToolTip, QWidget
@@ -18,11 +19,11 @@ from .theme import CHROME, QUIET, RED, TEXT, VOICE
 # may still name a device), and the fallback, by its button's own name (beside the title).
 # The list itself stays empty.
 NO_DEVICES = "음량 목록도 읽지 못했습니다. F5로 함께 새로고침하세요."
-NO_DEVICES_WHY = ("Windows 장치의 음량 목록을 읽지 못했습니다. 내 목소리의 마이크와 출력은 "
-                  "따로 읽습니다. 새로고침해도 비어 있으면 Windows 소리 설정 열기를 누르세요.")
+NO_DEVICES_WHY = (say("Windows 장치의 음량 목록을 읽지 못했습니다. 내 목소리의 마이크와 출력은 "
+                  "따로 읽습니다. 새로고침해도 비어 있으면 Windows 소리 설정 열기를 누르세요."))
 
 # What the keyboard does here, said to a screen reader while no row is chosen.
-KEYS = "위아래 화살표로 장치를 고르고 Enter 또는 Space를 누르면 Windows 음량과 음소거를 바꿉니다"
+KEYS = say("위아래 화살표로 장치를 고르고 Enter 또는 Space를 누르면 Windows 음량과 음소거를 바꿉니다")
 
 
 class Stations(QWidget):
@@ -62,7 +63,7 @@ class Stations(QWidget):
         state = "음소거" if row.muted else ("" if row.percent is None else f"음량 {row.percent}%")
         text = device_label(row.name, device_title(row)) + f"\n{row.name}" + (f"\n{state}" if state else "")
         if row.percent is not None:
-            text += "\n누르면 Windows 음량과 음소거를 바꿉니다"
+            text += say("\n누르면 Windows 음량과 음소거를 바꿉니다")
         return text
 
     def event(self, event):

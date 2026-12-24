@@ -8,6 +8,10 @@ fi
 src=$(bash scripts/prepare-grip.sh)
 xcrun clang++ -std=c++20 -O3 -dynamiclib -I"$src" "$src/api/ta_tune.cpp" \
     -install_name @rpath/libta_tune.dylib -o audio_tower/tune/libta_tune.dylib
+# Core Audio devices, processes and process taps (소리 길, the app mixer, MR, sharing).
+xcrun clang++ -std=c++20 -O2 -fobjc-arc -dynamiclib -framework AppKit -framework CoreAudio \
+    native/macos/at_audio.mm -install_name @rpath/libat_audio.dylib \
+    -o audio_tower/platforms/macos/libat_audio.dylib
 QT_QPA_PLATFORM=offscreen uv run --locked python -m unittest discover -s tests
 # The app's icon: the PNG at Finder's sizes, packed by iconutil.
 iconset=build/AudioTower.iconset

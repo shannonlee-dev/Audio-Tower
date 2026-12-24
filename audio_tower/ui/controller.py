@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..words import say
 import functools
 import queue
 import tempfile
@@ -39,8 +40,8 @@ HELP_TITLE = "도움말과 단축키"
 # The last part names what the row's words point at (Console.land): it is marked there.
 HELP_GUIDES = [
     ("통화 상대가 제 목소리를 못 들어요",
-     "가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
-     "통화 앱의 입력 장치를 CABLE Output으로 설정하세요.", "소리 길", "map", "virtual"),
+     say("가상 마이크 카드의 보내기를 켜고, 아래 요약 첫 칸에 내 목소리가 있는지 보세요. "
+     "통화 앱의 입력 장치를 CABLE Output으로 설정하세요."), "소리 길", "map", "virtual"),
     ("이어폰에서 내 목소리가 안 들려요",
      "듣는 장치 카드에서 그 장치 줄의 목소리를 켜세요. 줄이 없으면 장치 추가로 고르세요.",
      "소리 길", "map", "outputs"),
@@ -55,7 +56,7 @@ HELP_ROWS = [
     ("소리 길", "왼쪽에서 난 소리가 가운데를 거쳐 오른쪽에서 들립니다. 점선은 꺼진 길입니다."),
     ("키 찾기", "Chrome 반주를 키가 확실해질 때까지 듣고 찾습니다. 녹음실 비트 키에 넣을 수 있습니다."),
     ("장면", "툴바의 장면 메뉴에서 장치와 송출 설정을 저장하고 불러옵니다. 튠은 바뀌지 않습니다."),
-    ("녹음 파일", "녹음실의 저장 위치에 남습니다. Ctrl+O로 그 폴더를 엽니다."),
+    ("녹음 파일", say("녹음실의 저장 위치에 남습니다. Ctrl+O로 그 폴더를 엽니다.")),
 ]
 
 
@@ -84,6 +85,11 @@ class KeyGroup(list):
     def __init__(self, title, keys=()):
         super().__init__(keys)
         self.title = title
+
+
+def said(group):
+    """A group with its keys as this platform's keyboard names them (audio_tower.words)."""
+    return KeyGroup(group.title, [(say(key), say(action)) for key, action in group])
 
 
 class RecorderApp:
@@ -271,9 +277,9 @@ class RecorderApp:
             keys += [("F5", "장치 새로고침"), ("F1", "단축키 안내")]
         moves = label("이동", [("Tab / Shift+Tab", "다음 / 이전 항목"), ("Space", "선택한 버튼 실행")])
         if console:
-            moves.append(("화살표", "소리 길의 연결선과 Windows 장치 사이 이동"))
+            moves.append(("화살표", say("소리 길의 연결선과 Windows 장치 사이 이동")))
         if console:
-            return [HELP_ROWS, app, keys, moves]
+            return [HELP_ROWS, *(said(group) for group in (app, keys, moves))]
         # The studio alone (macOS): the keys as that keyboard names them.
         from ..qtui.kit import key_text
         return [[(key_text(key), key_text(action)) for key, action in group]

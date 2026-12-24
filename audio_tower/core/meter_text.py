@@ -1,5 +1,7 @@
 """Labels for signal levels and the final voice-chat send."""
 
+from ..words import say
+
 def db_label(value):
     if value is None:
         return "측정 대기"
@@ -9,7 +11,7 @@ def db_label(value):
 def send_level(value, voice, chrome):
     label = db_label(value)
     if value is None or value <= -100:
-        return "CABLE Output", label
+        return say("CABLE Output"), label
     source = "목소리와 Chrome" if voice and chrome else "목소리" if voice else "Chrome"
     return source, label
 

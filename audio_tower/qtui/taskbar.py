@@ -8,7 +8,8 @@ nothing live there is no badge, as the sidebar's ring is grey. The badge is the 
 a coin of the window ground that keeps it apart from the app icon under it and readable on a
 light or dark taskbar. Its description is the status sentence, for a screen reader.
 
-Windows only, through the console services' taskbar (platforms/windows/taskbar.py); anywhere
+Through the console services' taskbar (platforms/windows/taskbar.py; on macOS the Dock icon,
+platforms/macos/dock.py, which names its Qt platform and makes its own image handle); anywhere
 else, or without a taskbar, it does nothing. A refused call is tried again after RETRY_S, never
 more often, so a missing taskbar costs the tick nothing.
 """
@@ -61,7 +62,8 @@ class TaskbarStatus:
         self.window, self.service = window, service
         self.shown = (None, "")  # (role, words) the taskbar holds; (None, "") no badge
         self.retry_at = 0.0
-        self.enabled = service is not None and QGuiApplication.platformName() == "windows"
+        self.enabled = (service is not None and
+                        QGuiApplication.platformName() == getattr(service, "plugin", "windows"))
 
     def show(self, role, words: str) -> None:
         if not self.enabled:
@@ -75,7 +77,8 @@ class TaskbarStatus:
             hicon = 0
             if role:
                 size = self.service.icon_size(hwnd)
-                hicon = icon_handle(overlay_image(role, size))
+                make = getattr(self.service, "handle", None) or icon_handle
+                hicon = make(overlay_image(role, size))
             done = self.service.overlay(hwnd, hicon, want[1])
         except Exception:  # noqa: BLE001 - a courtesy badge never breaks the meter tick
             done = False

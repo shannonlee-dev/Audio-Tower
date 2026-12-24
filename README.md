@@ -57,11 +57,23 @@ WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-shortcut.ps1
    ```
 
-### macOS (녹음실)
+### macOS
 
-Mac에서는 녹음실만 동작합니다. 마이크 녹음, 일곱 가지 튠과 원음, 테이크 재생, 출력 하나로 듣기를 지원하고, 소리 길·앱별 믹서·녹화 소리·Chrome 공유·MR 자동 녹음·키 찾기·동시 출력은 지원하지 않습니다.
+Mac에서도 소리 길, 앱별 믹서, 녹화 소리, 녹음실, 키 찾기가 같은 화면으로 열립니다. Windows 기술은 macOS의 무료 대응 기술로 바꿨습니다(macOS 14.2 이상).
 
-Apple 실리콘 MacBook Pro(macOS 26, 내장 마이크와 스피커)에서 엔진 빌드, 테스트, 앱 패키징, 녹음과 튠한 테이크 저장을 확인했습니다. 외장 오디오 인터페이스, 가상 장치(BlackHole), 마이크 권한 거절, 장치 분리는 아직 확인하지 않았습니다.
+| 기능 | Windows | macOS |
+| --- | --- | --- |
+| 장치 목록·기본 출력·음량 | WASAPI 엔드포인트 | Core Audio HAL |
+| 가상 마이크 | VB-CABLE | BlackHole 2ch (`brew install blackhole-2ch`) |
+| Chrome 공유·키 찾기·MR 녹음 | 프로세스 루프백 | Core Audio 프로세스 탭 |
+| 앱별 음량·음소거·추가 증폭 | Windows 세션 + Volume Booster | 앱을 음소거 탭으로 받아 같은 장치에서 다시 재생(여분 장치 불필요) |
+| 녹화 소리 | Windows 화면 녹화(`Win+Alt+R`) | macOS 화면 기록(⇧⌘5). 옵션에서 고른 마이크만 담으므로 앱 소리는 가상 마이크로 보냅니다 |
+
+처음 MR 녹음·공유·앱별 음량을 쓸 때 macOS가 "시스템 오디오 녹음" 허용을 묻습니다. 허용하지 않으면 탭이 무음만 내놓습니다. 앱별 음량과 음소거는 Audio Tower가 기억하고 열려 있는 동안 적용합니다.
+
+Windows와 다른 점: 듣기는 전용 엔진 대신 PortAudio를 써서 지연이 더 깁니다(내장 마이크와 스피커, 튠 포함 약 71 ms로 추정). 화면 기록은 앱 소리를 담지 않으므로 녹화 소리의 "녹음할 오디오"에서 선택한 앱만이나 모두를 골라도 앱 소리는 제외로 표시됩니다. 작업 표시줄 배지는 독 아이콘에 나타납니다.
+
+Apple 실리콘 MacBook Pro(macOS 26, 내장 마이크와 스피커, BlackHole 2ch)에서 엔진·헬퍼 빌드, 테스트, 앱 패키징, 녹음과 튠한 테이크 저장, MR 동시 녹음(알려진 재생 시각과 22 ms 이내), 앱별 음량·음소거·증폭의 출력 레벨과 원음 차단, 목소리·Chrome 공유·최종 입력 듣기를 함께 켠 송출(끊김 없음), 동시 듣기, 실제 Chrome 재생의 공유와 키 찾기를 확인했습니다. 외장 오디오 인터페이스와 블루투스 이어폰, 받는 앱(Discord 등), 권한 거절, 장치 분리는 아직 확인하지 않았습니다.
 
 [uv](https://docs.astral.sh/uv/), Xcode Command Line Tools, [vocal-tune-engine](https://github.com/shannonlee-dev/vocal-tune-engine)(이 저장소와 같은 상위 폴더, 또는 `VOCAL_TUNE_ROOT`로 지정)이 필요합니다. BlackHole 같은 가상 장치는 따로 설치합니다.
 

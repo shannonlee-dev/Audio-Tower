@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from ..words import say
+
 MAX_NAME = 20  # characters: the toolbar's button and the menu stay one width
 # Four slots, Ctrl+Shift+1 to Ctrl+Shift+4. A scene owns its slot: deleting another scene
 # never moves it, and a slot left empty stays empty until a new scene or the owner fills it.
@@ -86,7 +88,7 @@ def name_problem(name, names, keep: str = "") -> str:
 
 def shortcut(slot: int) -> str:
     """The keys of a slot (1 to SHORTCUTS); "" for a scene with no number (slot 0)."""
-    return f"Ctrl+Shift+{slot}" if 1 <= slot <= SHORTCUTS else ""
+    return say(f"Ctrl+Shift+{slot}") if 1 <= slot <= SHORTCUTS else ""
 
 
 def ordered(scenes) -> list:

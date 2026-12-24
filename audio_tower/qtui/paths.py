@@ -27,6 +27,7 @@ a lit row, and every connector that can be switched toggles its own segment.
 
 from __future__ import annotations
 
+from ..words import say
 import math
 import time
 from dataclasses import dataclass, field
@@ -101,7 +102,7 @@ ROWS = {"voice": 0, "tune": 0, "virtual": 0, "chrome": 1, "windows": 1, "outputs
 LIST_H = 214
 HEIGHTS = {"apps": LIST_H, "outputs": LIST_H}
 # The 가상 마이크 card's status line without VB-CABLE (its title stays 가상 마이크).
-NO_CABLE_STATE = "VB-CABLE 없음"
+NO_CABLE_STATE = say("VB-CABLE 없음")
 # Inside a list card: where its rows start under the header (the card's top margin, the
 # header and the space under it), and the device rows of 듣는 장치 with the hairline between.
 LIST_TOP = 1 + 14 + 26 + 8  # the card's 1 px edge, its margin, the header, the space
@@ -1174,8 +1175,8 @@ class Board(QWidget):
             if seg.label == "음소거":
                 return f"{device} 음소거 풀기"
             if lane == self.default_output:
-                return "Windows 기본 출력이라 끌 수 없음"
-            return f"{device}{obj(device)} Windows 기본 출력으로 바꾸기"
+                return say("Windows 기본 출력이라 끌 수 없음")
+            return say(f"{device}{obj(device)} Windows 기본 출력으로 바꾸기")
         return "누르면 켭니다" if not seg.on else "누르면 끕니다"
 
     def edge_tip(self, key):
@@ -1196,7 +1197,7 @@ class Board(QWidget):
             index = int(key[3:])
             lane = self.lanes[index] if index < len(self.lanes) else ""
             if lane == self.default_output and seg.label != "음소거":
-                state = "Windows 기본 출력: 앱 소리가 여기로 갑니다"
+                state = say("Windows 기본 출력: 앱 소리가 여기로 갑니다")
         elif key == "apps":
             state = (self.spots["apps"].detail if seg.on else "음소거" if seg.label == "음소거"
                      else "재생 중인 앱 없음")

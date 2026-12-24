@@ -1,5 +1,6 @@
 """Separate Windows playback sessions from explicit sends to VB-CABLE."""
 
+from ..words import say
 import re
 from dataclasses import dataclass
 
@@ -15,9 +16,29 @@ class Routes:
     booster: str
 
 
+# The virtual cable's two ends, by the start of their device names (lower case). VB-CABLE on
+# Windows. A platform whose cable is named otherwise adds it once at start (macOS: BlackHole,
+# one device that is both ends).
+CABLE_SINKS = ["cable input", "cable in 16"]
+CABLE_SOURCES = ["cable output"]
+
+
+def add_cable(prefix):
+    """Also read devices named prefix... as the virtual cable, both of its ends."""
+    prefix = prefix.lower()
+    for ends in (CABLE_SINKS, CABLE_SOURCES):
+        if prefix not in ends:
+            ends.append(prefix)
+
+
 def is_cable(name):
-    # VB-CABLE's playback side: the virtual mic's input, never a place to listen.
-    return name.lower().startswith(("cable input", "cable in 16"))
+    # The cable's playback side: the virtual mic's input, never a place to listen.
+    return name.lower().startswith(tuple(CABLE_SINKS))
+
+
+def is_cable_source(name):
+    # The cable's recording side: the virtual mic voice chat listens to.
+    return name.lower().startswith(tuple(CABLE_SOURCES))
 
 
 # EndpointFormFactor (mmdeviceapi.h): what Windows knows is plugged into an output.
@@ -80,7 +101,7 @@ def device_label(name, title=""):
     it (device_title), when known, leads instead of the name in brackets. VB-CABLE keeps its
     endpoint names (CABLE Input, CABLE Output): those are what its guides say."""
     bare = bare_name(name or "")
-    if bare.casefold().startswith(("cable input", "cable output", "cable in 16")):
+    if is_cable(bare) or is_cable_source(bare):
         return bare
     endpoint, device = split_endpoint(bare)
     device = re.sub(r"^\d+-\s*", "", device)
@@ -170,7 +191,7 @@ def routes(state, local_name, *, available=None):
                     if a["Key"] == "chrome" and a["IsBoosting"]), None)
     booster = ""
     if boosted:
-        booster = "Volume Booster"
+        booster = say("Volume Booster")
         if percent := boosted.get("EffectivePercent"):
             booster += f" {percent}%"
     peak = 0.0
@@ -192,7 +213,7 @@ def routes(state, local_name, *, available=None):
     if receivers is not None:
         # The local preview is drawn separately from external capture clients.
         receivers = [n for n in receivers if n.casefold() not in ("audiotower", "audio_tower", "speaking_recorder")]
-    prefix = ("Chrome", booster, "Windows") if booster else ("Chrome", "Windows")
+    prefix = ("Chrome", booster, say("Windows")) if booster else ("Chrome", say("Windows"))
     playback = tuple(prefix + ((n, "가상 마이크") if is_cable(n) else (n,)) for n in sorted(outputs, key=lambda n: (n != local_name, n)))
     return Routes(local_name in outputs, bool(direct), tuple(sorted(outputs - direct - {local_name})),
                   peak, None if receivers is None else tuple(receivers),

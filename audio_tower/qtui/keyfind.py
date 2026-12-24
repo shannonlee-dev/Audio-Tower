@@ -45,6 +45,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
+from ..words import say
 from ..core import keyfind
 from ..ui.routing import toward
 from . import theme
@@ -117,7 +118,7 @@ ENGINE_WHY = "튠 엔진을 불러오지 못해 키 찾기를 쓸 수 없습니�
 NO_NOTES = "음을 찾지 못했습니다.\n반주의 다른 부분을 재생하고 다시 누르세요."
 CANCELLED = "분석을 멈췄습니다.\n다시 누르면 처음부터 듣습니다."
 START, CANCEL = "분석 시작", "취소"
-KEY = "Ctrl+F"  # 분석 시작 and 취소 on this page (controller.run_shortcut)
+KEY = say("Ctrl+F")  # 분석 시작 and 취소 on this page (controller.run_shortcut)
 START_TIP = f"Chrome에서 들리는 반주의 키를 찾습니다 ({KEY})"
 CANCEL_TIP = f"분석을 멈춥니다 ({KEY})"
 NOW = "지금 결과 보기"

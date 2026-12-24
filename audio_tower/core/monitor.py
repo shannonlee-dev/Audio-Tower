@@ -41,6 +41,61 @@ def _output(data, gain, channels):
     return array("h", (v for v in memoryview(data).cast("h") for _ in range(channels))).tobytes()
 
 
+class Mirror:
+    """The monitor's processed sound on one more output, for a platform without the native
+    dual engine (devices.software_mirror). The monitor's callback pushes, this stream's own
+    callback pulls: 20 ms behind, so the two devices' clocks may wander; what piles up past
+    60 ms is dropped and an empty queue waits for its 20 ms again."""
+
+    def __init__(self, audio, device, rate, channels, extra, options):
+        info = audio.query_devices()[device]
+        self.channels = max(1, min(2, info["max_output_channels"]))
+        self.source_channels = channels
+        self.cushion = rate // 50 * 2 * self.channels
+        self.data = bytearray()
+        self.primed = False
+        self.lock = threading.Lock()
+        latency = options.get("latency")
+        if isinstance(latency, tuple):
+            options = dict(options, latency=latency[1])
+        self.stream = audio.RawOutputStream(device=device, samplerate=rate, channels=self.channels,
+                                            dtype="int16", callback=self._render,
+                                            extra_settings=extra, **options)
+        try:
+            self.stream.start()
+        except Exception:
+            self.stream.close()
+            raise
+
+    def push(self, data):
+        if self.source_channels != self.channels:
+            data = (audioop.tostereo(data, 2, 1, 1) if self.channels == 2
+                    else audioop.tomono(data, 2, 1, 0))
+        with self.lock:
+            self.data += data
+            if len(self.data) > 3 * self.cushion + len(data):
+                del self.data[:len(self.data) - self.cushion - len(data)]
+
+    def _render(self, out, _frames, _time, _status):
+        with self.lock:
+            if not self.primed and len(self.data) >= self.cushion + len(out):
+                self.primed = True
+            if self.primed:
+                data = bytes(self.data[:len(out)])
+                del self.data[:len(out)]
+                self.primed = len(data) == len(out)
+            else:
+                data = b""
+        out[:] = data.ljust(len(out), b"\0")
+
+    def close(self):
+        for action in (self.stream.stop, self.stream.close):
+            try:
+                action()
+            except Exception:
+                pass
+
+
 class Monitor:
     """Route the microphone to an output with low latency; safe to toggle any time."""
 
@@ -54,6 +109,7 @@ class Monitor:
         self._outputs = ()
         self._timeouts = 0
         self.stream = None
+        self.mirror = None  # Mirror: the second output of the PortAudio path
         self.input_level = PcmLevel()
         self.recent_peaks = deque()
         self.output_level = PcmLevel()
@@ -82,7 +138,8 @@ class Monitor:
     def active(self) -> bool:
         if self.using_native:
             return self.native.alive() and self.native.info().wait_timeouts == self._timeouts
-        return self.stream is not None and bool(self.stream.active)
+        return (self.stream is not None and bool(self.stream.active)
+                and (self.mirror is None or bool(self.mirror.stream.active)))
 
     @property
     def open_outputs(self) -> tuple[str, ...]:
@@ -178,7 +235,7 @@ class Monitor:
                 else:
                     self.native.start_dual(*names)
             except OSError:
-                if mirror is not None:
+                if mirror is not None and not getattr(self.devices, "software_mirror", False):
                     raise
                 pass  # fall back to PortAudio below
             else:
@@ -219,6 +276,9 @@ class Monitor:
                     peak = peak16(data)
                     data = _output(tuner.process(data), self._gain, channels)
                 outdata[:] = data
+                second = self.mirror
+                if second is not None:
+                    second.push(data)
                 self.output_level.push(data, _frames, rate)
                 with self._lock:
                     self._peak = max(self._peak, peak)
@@ -248,6 +308,8 @@ class Monitor:
             self.stream, self.rate = stream, rate
             try:
                 self.set_autotune(self.autotune, self.key, self.version, self.out_of_key, self.mix)
+                if mirror is not None:  # last, so only the voice as set reaches it
+                    self.mirror = Mirror(self.audio, mirror, rate, channels, extra, options)
             except Exception:
                 self.stop()  # never leave the untuned voice playing behind a failed start
                 raise
@@ -283,7 +345,10 @@ class Monitor:
             self.native.stop()
             self.using_native = False
         stream, self.stream = self.stream, None
+        second, self.mirror = self.mirror, None
         self.tuner = None
+        if second is not None:
+            second.close()
         if stream is None:
             return
         for action in (stream.stop, stream.close):
