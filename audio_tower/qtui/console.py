@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import APP_NAME
+from ..core.app_mics import BROWSERS, DEFAULT_MIC, NOT_APPS, mic_rows
 from ..core.meter_text import db_label
 from ..core.routes import (
     AUDIBLE_PEAK,
@@ -43,6 +44,7 @@ from ..core.routes import (
     device_label,
     device_title,
     is_cable,
+    is_cable_source,
     map_output,
     routes,
 )
@@ -120,6 +122,8 @@ from .paths import (
     Code,
     ColourKey,
     Mark,
+    MicRowView,
+    MicsCard,
     OutputCard,
     OutputRow,
     PathCard,
@@ -188,6 +192,11 @@ HUB_SENTENCE = "Chrome과 다른 앱 소리가 이 장치로 나갑니다."
 # leaves the card unable to show.
 HUB_NO_LIST = "앱 소리가 어느 장치로 나가는지 알 수 없습니다."
 SAME_AS_MIC = "마이크와 같은 장치"
+# 앱 마이크 with no row, and the note over its whole list.
+NO_MIC_APPS = "앱이 소리를 쓰면 여기에 나타납니다."
+MICS_OFF = say("이 Windows에서는 앱마다 마이크를 고를 수 없습니다.")
+MICS_NOTE = say("앱이 마이크를 다음에 열 때부터 적용되고, Windows가 기억합니다. 앱이나 사이트의 "
+                "마이크 설정은 기본값으로 두세요.")
 # What the tuner's switch needs while it cannot be pressed.
 TUNE_OFF = "마이크를 켜면 튠을 켜고 끌 수 있습니다."
 # 녹화 소리's picks before that page was opened: its first choices.
@@ -436,6 +445,10 @@ class Console:
         self.restore_dual = False
         self.endpoints = None
         self.host = self.services.audio_host() if app.native_audio else None
+        # 앱 마이크: the platform's per-app microphones, or None where there are none.
+        make_mics = getattr(self.services, "app_mics", None)
+        self.mics = make_mics() if make_mics and app.native_audio else None
+        self.mic_sheet = []  # the open list's rows (show_app_mics)
         self.node_devices = {}
         self.app_mixer = None
         self.video = None
@@ -795,6 +808,11 @@ class Console:
         self.cable_help = card.add_side(fix(say("VB-CABLE 설치 안내"), self.cable_guide))
         board.put("virtual", card, (self.listeners,))
 
+        # 앱 마이크: the microphone each app gets, where the system can pick one per app.
+        self.mics_card = MicsCard(self.assign_mic, self.mic_name, self.show_app_mics)
+        board.put("mics", self.mics_card)
+        self.mics_card.setVisible(getattr(self, "mics", None) is not None)
+
     def _devices(self):
         """Windows 장치: every Windows input and output, its level, volume and mute."""
         box = QVBoxLayout()
@@ -838,7 +856,8 @@ class Console:
                  self.tune, self.preset, self.default_output, self.virtual,
                  self.listeners_button, self.cable_help.findChild(QWidget), self.local,
                  self.output_volume, self.output_fix.findChild(QWidget),
-                 self.branch, self.second_volume, self.output, self.diagram, self.refresh,
+                 self.branch, self.second_volume, self.output, self.mics_card.more,
+                 *(row.pick for row in self.mics_card.rows), self.diagram, self.refresh,
                  self.sound_settings, self.stations]
         for first, second in zip(order, order[1:], strict=False):
             QWidget.setTabOrder(first, second)
@@ -1148,6 +1167,91 @@ class Console:
                             text + "\n\n입력을 열어 둔 상태입니다. 실제 녹화나 상대방 수신 여부는 해당 앱에서 확인하세요.",
                             parent=self.root)
 
+    def mic_name(self, name):
+        """A microphone as 앱 마이크's popups name it."""
+        return "가상 마이크" if is_cable_source(name) else self.device_name(name)
+
+    def assign_mic(self, key, name):
+        """앱 마이크's popup: the app gets this microphone from the next time it opens one."""
+        rows = self.endpoints.items.values() if self.endpoints else ()
+        device = next((d.key for d in rows if d.capture and d.name == name), None)
+        if name == DEFAULT_MIC:
+            device = ""
+        if device is None or self.mics is None:
+            return
+        app = self.mics.state.get(key)
+        self.mics.assign(key, device)
+        if app is not None and app.open and device not in app.open:
+            self.say("앱이 마이크를 다시 열면 바뀝니다")
+
+    def _mic_keys(self, state):
+        """The apps to read: the browsers, and every app the volume engine reports."""
+        sessions = (s.get("Key") or "" for s in state.get("Sessions") or [])
+        return tuple(dict.fromkeys((*BROWSERS, *(k for k in sessions if k and k not in NOT_APPS))))
+
+    def _mic_apps(self, state):
+        """앱 마이크's rows, or None where the system cannot pick a microphone per app."""
+        mics = getattr(self, "mics", None)
+        if mics is None:
+            return None
+        self.app_names.want(mics.state)
+        own = {s.get("Key"): s.get("Name") for s in state.get("Sessions") or []}
+        devices = {d.key: d.name for d in self.endpoints.items.values()} if self.endpoints else {}
+        return mic_rows(mics.state, devices,
+                        lambda key: self.app_names.name(key, own.get(key) or key))
+
+    def _render_mics(self, rows):
+        if rows is None:
+            return
+        choices = [DEFAULT_MIC, *sorted((d.name for d in self.endpoints.items.values() if d.capture)
+                                        if self.endpoints else (), key=lambda n: not is_cable_source(n))]
+        icons = {row.key: self.app_names.icon(row.key) for row in rows}
+        self.mics_card.set_rows(rows, choices, icons, MICS_OFF if self.mics.error else NO_MIC_APPS)
+        found = {row.key: row for row in rows}
+        for view in self.mic_sheet:
+            if view.row.key in found and not view.choosing:
+                view.show_row(found[view.row.key], choices, icons[view.row.key])
+        for key in self.mics.take_failed():
+            name = found[key].name if key in found else key
+            self.app.show_warning("마이크를 바꿀 수 없습니다",
+                                  say(f"Windows가 {name}의 마이크 변경을 거절했습니다. Windows 소리 설정의 "
+                                      "볼륨 믹서에서 바꿔 보세요."))
+
+    def show_app_mics(self):
+        """Every app's microphone in one list: the 앱 마이크 line, or the card's 외 N개."""
+        state = self.host.state if self.host else {}
+        rows = self._mic_apps(state) or ()
+        sheet = Sheet(self.root, "앱 마이크", "앱마다 쓸 마이크", MICS_NOTE)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.viewport().setAutoFillBackground(False)
+        holder = QWidget()
+        holder.setAutoFillBackground(False)
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(0, 0, 8, 0)
+        column.setSpacing(0)
+        views = []
+        for row in rows:
+            view = MicRowView(self.assign_mic, self.mic_name)
+            view.setFixedHeight(40)
+            view.row = row
+            views.append(view)
+            column.addWidget(view)
+        if not rows:
+            column.addWidget(label(NO_MIC_APPS, tone="quiet"))
+        column.addStretch(1)
+        area.setWidget(holder)
+        area.setFixedHeight(40 * min(8, max(1, len(rows))) + 4)
+        sheet.box.addWidget(area)
+        self.mic_sheet = views
+        self._render_mics(None if self.mics is None else rows)
+        sheet.finished.connect(lambda _: setattr(self, "mic_sheet", []))
+        sheet.buttons(("닫기", sheet.accept, True))
+        sheet.open() if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else sheet.exec()
+        return sheet
+
     def lane_dialog(self, index):
         """The volume and mute of the device an output card stands for."""
         lanes = self.diagram.lanes
@@ -1184,6 +1288,9 @@ class Console:
             # The other apps' line cannot be switched from here: each app's own sound is in
             # 앱별 믹서, which the click opens.
             self.show_mixer()
+            return
+        if key == "mics":  # nor can this one: each app opens its microphone itself
+            self.show_app_mics()
             return
         if key.startswith("win"):
             self.route_windows(int(key[3:]))
@@ -2065,6 +2172,8 @@ class Console:
         if self.endpoints is None:
             self.endpoints = self.services.endpoints()
         self.endpoints.refresh()
+        if self.mics is not None and self.on_page(self.home):
+            self.mics.poll(self._mic_keys(self.host.state if self.host else {}))
 
     def tick(self):
         if self.closed:
@@ -2134,6 +2243,8 @@ class Console:
         self.stereo.stop()
         if self.host:
             self.host.close()
+        if self.mics is not None:
+            self.mics.close()
         if self.endpoints:
             self.endpoints.close()
 
@@ -2303,6 +2414,8 @@ class Console:
             # An app already holds the virtual mic: no instruction left, only what is so.
             who = listeners_name(self.paths.receivers)
             hint = (f"{who}{subject(who)} 가상 마이크를 듣고 있습니다." if who
+                    else "앱 마이크에서 받는 앱의 마이크를 가상 마이크로 고르세요."
+                    if getattr(self, "mics", None) is not None
                     else say("받는 앱의 입력을 CABLE Output으로 고르세요.")) + (
                 " 지금 기본 통신 마이크입니다." if cable and cable.comms else "")
         else:
@@ -2382,6 +2495,7 @@ class Console:
         self.partner = companion(mic_row, devices)
         self.output_titles.update({name: out.title for name, out in devices.items()})
         others = self._other_apps(state)
+        app_mics = self._mic_apps(state)
         self.diagram.draw(
             mic=device_title(mic_row) if mic_row else mic, local=local_name,
             voice_on=snapshot.audible, virtual=opened.voice, stereo_on=snapshot.music,
@@ -2394,13 +2508,14 @@ class Console:
             peak_db=app.monitor.peak_db() if live else None, mic_open=live,
             missing_mic=missing_mic, missing_output=missing_output and not local_name,
             preview=bool(opened.preview), tuned=bool(app.autotune_on and PRESETS[app.autotune_version].strength), default_output=default,
-            devices=devices, partner=self.partner, apps=others,
+            devices=devices, partner=self.partner, apps=others, mics=app_mics,
             mirror=opened.mirror, switch_only=bool(opened.voice or opened.chrome or app.monitor.native is None),
             voice_target=default if default_monitor_target(default, app.outputs) else "",
             local_switch=local_name == (opened.local or selected), home=self.voice_home)
         apps = self._apps(state)
         self._render_cards(snapshot, apps, missing_output, live)
         self._render_apps(others)
+        self._render_mics(app_mics)
         self._render_summary(snapshot, apps)
         self._render_hush(causes)
         self.stations.set_rows(rows)

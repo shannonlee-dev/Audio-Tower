@@ -36,6 +36,12 @@ def app_identity(key):
     return identify(key)
 
 
+def app_mics():
+    """Which microphone each app gets (Windows' own per-app input device)."""
+    from .microphones import AppMics
+    return AppMics()
+
+
 def cable_output(audio):
     from .stereo import cable_output as find
     return find(audio)

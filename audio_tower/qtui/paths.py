@@ -8,9 +8,13 @@ it passes through (거치는 곳), where it is heard (들리는 곳).
     [C Chrome] ──── [앱 소리 출력] ─────────── [듣는 장치      ]
                      ╱       ╲─────────────── [ 기기 1 목소리 ⏻]
     [다른 앱  ] ────╯         ╲────────────── [ 기기 2 목소리 ⏻]
+                                             [앱 마이크      ] ── from 가상 마이크, outside
 
-Three rows in the first column (my voice, Chrome, the other apps: every source on the left),
-two in the others, around the centre axis. The cards are ordered so the paths the owner runs
+Three rows in the first column (my voice, Chrome, the other apps: every source on the left)
+and in the last (the virtual mic, my devices, the apps that listen to a microphone), two in
+the middle, around the centre axis. 앱 마이크 is where each app's microphone is picked; the
+virtual mic's line reaches it round the right of 듣는 장치, lit only while an app really holds
+the virtual mic open. The cards are ordered so the paths the owner runs
 every day never cross: the voice row on top runs straight into the virtual mic, the apps rows
 run into 앱 소리 출력 (the Windows default output) and on to the device rows of 듣는 장치, a
 device list: one row per output that matters now, each with its own port, so a connector
@@ -52,6 +56,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.app_mics import fitted
 from ..core.levels import dbfs
 from ..core.meter_text import db_label, send_level, send_target
 from ..core.routes import Output, output_lane, second_lane
@@ -60,6 +65,7 @@ from . import theme
 from .app_mixer import Code, Elided, app_glyph, faded
 from .kit import (
     Card,
+    Combo,
     Fade,
     Hush,
     Motion,
@@ -68,6 +74,7 @@ from .kit import (
     ease_out,
     key_focus,
     paint_flash,
+    pill,
     separator,
 )
 from .theme import (
@@ -91,16 +98,16 @@ DRAW_IN = 0.36  # seconds a connector takes to draw along its curve when its pat
 DRAW_OUT = 0.22  # seconds a stopped connector takes to drain: leaving is quicker than arriving
 
 # The cards, by column: where a sound starts, what it passes through, where it is heard.
-COLUMNS = (("voice", "chrome", "apps"), ("tune", "windows"), ("virtual", "outputs"))
+COLUMNS = (("voice", "chrome", "apps"), ("tune", "windows"), ("virtual", "outputs", "mics"))
 COLUMN_NAMES = ("소리 나는 곳", "거치는 곳", "들리는 곳")
-# A card's row on the board: three rows in the first column, the other two columns aligned to
-# its first two. lane0 and lane1 have no card of their own: they are the device rows of the
+# A card's row on the board: three rows in the first and last columns, two in the middle. lane0 and lane1 have no card of their own: they are the device rows of the
 # 듣는 장치 card (OutputCard), each with its own port.
-ROWS = {"voice": 0, "tune": 0, "virtual": 0, "chrome": 1, "windows": 1, "outputs": 1, "apps": 2}
-# The two list cards are taller than the others (their rows need the room); every height is
+ROWS = {"voice": 0, "tune": 0, "virtual": 0, "chrome": 1, "windows": 1, "outputs": 1, "apps": 2,
+        "mics": 2}
+# The list cards are taller than the others (their rows need the room); every height is
 # fixed, whatever the state.
 LIST_H = 214
-HEIGHTS = {"apps": LIST_H, "outputs": LIST_H}
+HEIGHTS = {"apps": LIST_H, "outputs": LIST_H, "mics": LIST_H}
 # The 가상 마이크 card's status line without VB-CABLE (its title stays 가상 마이크).
 NO_CABLE_STATE = say("VB-CABLE 없음")
 # Inside a list card: where its rows start under the header (the card's top margin, the
@@ -113,6 +120,9 @@ APP_ROW, APP_SLOTS = 30, 5  # four apps, then 외 N개
 # and 듣는 장치 is as tall as the other cards, its 장치 추가… moved up into its header.
 SHORT_APP_SLOTS = 3
 SHORT_APPS_H = LIST_TOP + SHORT_APP_SLOTS * APP_ROW + 14 + 1  # the rows, the bottom margin and edge
+# 앱 마이크: a popup per row needs more room than 다른 앱's words; short, its rows close up.
+MIC_ROW, MIC_SLOTS = 36, 4
+SHORT_MIC_ROW, SHORT_MIC_SLOTS = 30, 3
 
 # What each switchable connector joins, for its tooltip and a screen reader.
 EDGE_NAMES = {
@@ -121,7 +131,7 @@ EDGE_NAMES = {
     "virtual": "튠 → 가상 마이크", "share": "Chrome → 가상 마이크",
     "preview": "가상 마이크 → 듣는 장치 (최종 입력 듣기)",
     "win0": "앱 소리 출력 → 듣는 장치", "win1": "앱 소리 출력 → 다른 듣는 장치",
-    "apps": "다른 앱 → 앱 소리 출력",
+    "apps": "다른 앱 → 앱 소리 출력", "mics": "가상 마이크 → 앱 마이크",
 }
 
 
@@ -198,7 +208,7 @@ def scene(mic, local, voice_on, virtual, stereo_on, voice_peak, chrome_peak, cab
           local_muted=False, cable_muted=False, peak_db=None, mic_open=False, local_db=None,
           missing_mic=False, missing_output=False, preview=False, tuned=True,
           default_output="", devices=None, partner="", local_switch=True, voice_target="",
-          mirror="", switch_only=False, home="", apps=()):
+          mirror="", switch_only=False, home="", apps=(), mics=None):
     """The cards and connectors for the console's readings (see Console._render_map)."""
     s = Scene(default_output=default_output, cable_available=cable_available)
     voice_on = voice_on and not missing_mic
@@ -399,6 +409,14 @@ def scene(mic, local, voice_on, virtual, stereo_on, voice_peak, chrome_peak, cab
         muted = cable_muted or local_muted
         s.segments.append(Segment("virtual", "lane0", LISTEN, not muted, "preview",
                                   "음소거" if muted else ""))
+
+    if mics is not None:
+        # The apps that listen to a microphone (None: this system cannot pick one per app).
+        # The line is lit for what is open now; a pick alone only waits.
+        hearing = [m for m in mics if m.virtual]
+        add(Spot("mics", "앱 마이크", ", ".join(m.name for m in hearing), any(m.open for m in mics)))
+        s.segments.append(Segment("virtual", "mics", VIRTUAL, bool(hearing), "mics",
+                                  "대기" if not hearing and any(m.waiting for m in mics) else ""))
 
     s.active = {key for key, spot in s.spots.items() if spot.on}
     if connected:
@@ -709,8 +727,9 @@ class Board(QWidget):
             return
         self.is_short = short
         self.first_gap = self.SHORT_GAP if short else self.GAP
-        self.heights = {"apps": SHORT_APPS_H, "outputs": self.CARD_H} if short else HEIGHTS
-        for key in ("apps", "outputs"):
+        self.heights = ({"apps": SHORT_APPS_H, "outputs": self.CARD_H, "mics": SHORT_APPS_H}
+                        if short else HEIGHTS)
+        for key in ("apps", "outputs", "mics"):
             card = self.cards.get(key)
             if hasattr(card, "short"):
                 card.short(short)
@@ -891,7 +910,7 @@ class Board(QWidget):
         self.routes = {}
         sides: dict = {}
         for seg in self.segments:
-            if seg.key in ("share", "preview") or direct(seg):
+            if seg.key in ("share", "preview", "mics") or direct(seg):
                 continue
             sides.setdefault((seg.src, "right"), []).append((seg, seg.dst))
             sides.setdefault((seg.dst, "left"), []).append((seg, seg.src))
@@ -986,13 +1005,20 @@ class Board(QWidget):
                 # side into the virtual mic from below.
                 out = self.boxes["outputs"]
                 start, end = src.right() - 44, dst.right() - 44
-                under = max(src.bottom(), out.bottom()) + 16  # its word clears the card
+                # Between 듣는 장치 and 앱 마이크; its word sits in the gutter, clear of both.
+                under = (out.bottom() + self.boxes["mics"].top()) / 2
                 right = out.right() + 16
                 gap = (dst.bottom() + out.top()) / 2
                 path = rounded([(start, src.bottom()), (start, under), (right, under),
                                 (right, gap), (end, gap), (end, dst.bottom())],
                                [12, 12, 12, 8])
-                anchor, room = (out.center().x(), under), out.width() - 100
+                anchor, room = ((src.right() + out.left()) / 2, under), 0
+            elif seg.key == "mics":
+                # Down the outside of 듣는 장치, right of where Chrome's direct line climbs.
+                outside, y = src.right() + 27, dst.top() + self.HEAD_PORT
+                path = rounded([(src.right(), src.center().y()), (outside, src.center().y()),
+                                (outside, y), (dst.right(), y)], 12)
+                anchor, room = (outside, (src.bottom() + self.boxes["outputs"].top()) / 2), 0
             elif seg.key == "preview":
                 out = self.boxes["outputs"]
                 x = out.left() + 44
@@ -1169,6 +1195,8 @@ class Board(QWidget):
             return "최종 입력 듣기 끄기" if stop else "최종 입력 듣기 켜기"
         if key == "apps":
             return "앱별 믹서 열기"
+        if key == "mics":
+            return "앱마다 마이크 고르기"
         if key.startswith("win"):
             index = int(key[3:])
             lane = self.lanes[index] if index < len(self.lanes) else ""
@@ -1201,6 +1229,10 @@ class Board(QWidget):
         elif key == "apps":
             state = (self.spots["apps"].detail if seg.on else "음소거" if seg.label == "음소거"
                      else "재생 중인 앱 없음")
+        elif key == "mics":
+            hearing = self.spots["mics"].detail
+            state = (f"{hearing}{subject(hearing)} 듣는 중" if seg.on
+                     else "앱이 마이크를 열면 이어짐" if seg.label else "가상 마이크를 연 앱 없음")
         return f"{self.edge_action(key)}\n{name}, {state}"
 
     def _show_cursor(self):
@@ -1456,6 +1488,10 @@ class Mark(QWidget):
             body.closeSubpath()
             p.drawPath(body)
             p.drawArc(QRectF(7.5, 5, 5, 6), -60 * 16, 120 * 16)
+        elif self.key == "mic":
+            p.drawRoundedRect(QRectF(5.8, 2.2, 4.4, 7.4), 2.2, 2.2)
+            p.drawArc(QRectF(3.4, 4.2, 9.2, 8), 180 * 16, 180 * 16)
+            p.drawLine(QPointF(8, 12.2), QPointF(8, 14))
         elif self.key == "apps":  # four app tiles
             for x, y in ((2.5, 2.5), (9, 2.5), (2.5, 9), (9, 9)):
                 p.drawRoundedRect(QRectF(x, y, 4.5, 4.5), 1.2, 1.2)
@@ -1793,6 +1829,133 @@ class AppsCard(Card):
 
     def words(self):
         return [row.name.full() for row in self.rows if not row.isHidden()]
+
+
+class MicPick(Combo):
+    """An app's microphone popup. The wheel scrolls the page, never the choice under it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class MicRowView(QWidget):
+    """One app in 앱 마이크: its icon and name, a 14 px mark (whole while it holds a microphone
+    open: orange for the virtual mic, green for another; a grey dot while it does not) and the
+    popup that picks its microphone. on_pick(key, name) runs for a choice."""
+
+    def __init__(self, on_pick, shown):
+        super().__init__()
+        self.row = None
+        self.on_pick = on_pick
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        self.icon = QLabel()
+        self.icon.setFixedSize(22, 22)
+        line.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.name = Elided(size=13)
+        line.addWidget(self.name, 1)
+        self.ring = Ring(14, None, dot=True)
+        line.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.pick = MicPick()
+        self.pick.set_display(shown)
+        self.pick.bind("<<ComboboxSelected>>", lambda _: self._picked())
+        line.addWidget(self.pick, 1)
+
+    def _picked(self):
+        if self.row is not None and self.pick.get() != self.row.mic:
+            self.on_pick(self.row.key, self.pick.get())
+
+    @property
+    def choosing(self):
+        return self.pick.view().isVisible()
+
+    def show_row(self, row, choices, icon):
+        self.row = row
+        self.icon.setPixmap(icon if icon is not None else app_glyph())
+        # The maker's name goes first: the popup leaves room for Chrome, not Google Chrome.
+        self.name.configure(text=row.name.removeprefix("Google ").removeprefix("Microsoft "))
+        self.pick.set_values([*choices, *([] if row.mic in choices else [row.mic])])
+        if self.pick.get() != row.mic:
+            self.pick.set(row.mic)
+        self.ring.set_role(VIRTUAL if row.virtual else VOICE if row.open else None)
+        self.ring.set_fraction(1.0 if row.open else 0.0)
+        shown = self.pick.shown
+        using = ", ".join(shown(name) for name in row.open)
+        state = (f"지금 쓰는 마이크: {using}" if using
+                 else "앱이 소리를 쓰기 시작하면 적용됩니다" if row.pending else "마이크를 쓰지 않는 중")
+        self.setToolTip(f"{row.name}\n{state}")
+        self.pick.setAccessibleName(f"{row.name} 마이크")
+        self.pick.setAccessibleDescription(f"{shown(row.mic)}, {state}")
+
+
+class MicsCard(Card):
+    """앱 마이크: which microphone each app gets, one row per app with its popup. The apps that
+    do not fit are behind 외 N개, which opens the whole list (more)."""
+
+    def __init__(self, on_pick, shown, more):
+        super().__init__(margins=(18, 13, 18, 14), spacing=0)
+        self.setAccessibleName("앱 마이크")
+        side = QWidget()
+        right = QHBoxLayout(side)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(8)
+        self.count = QLabel("")
+        self.count.setFont(theme.font(11, "medium", tabular=True))
+        polish(self.count, tone="quiet")
+        self.more = pill("", more)
+        self.more.setAccessibleDescription("모든 앱의 마이크를 봅니다")
+        self.more.hide()
+        right.addWidget(self.count)
+        right.addWidget(self.more)
+        head, self.title = list_head(Mark("mic"), "앱 마이크", side)
+        head.setFixedHeight(28)
+        self.body.addWidget(head)
+        self.body.addSpacing(7)
+        self.empty = QLabel("")
+        polish(self.empty, tone="quiet")
+        self.empty.setFixedHeight(MIC_ROW)
+        self.body.addWidget(self.empty)
+        self.rows = [MicRowView(on_pick, shown) for _ in range(MIC_SLOTS)]
+        for row in self.rows:
+            row.setFixedHeight(MIC_ROW)
+            self.body.addWidget(row)
+            row.hide()
+        self.body.addStretch(1)
+        self.slots = MIC_SLOTS
+        self.last = None
+
+    def short(self, short):
+        slots = SHORT_MIC_SLOTS if short else MIC_SLOTS
+        if slots == self.slots:
+            return
+        self.slots = slots
+        for row in self.rows:
+            row.setFixedHeight(SHORT_MIC_ROW if short else MIC_ROW)
+        if self.last is not None:
+            self.set_rows(*self.last)
+
+    def set_rows(self, rows, choices, icons, empty=""):
+        """rows: MicRow, in order; choices: the microphones to pick from; empty: what the card
+        says with no row. While a popup is open nothing changes under it."""
+        if any(row.choosing for row in self.rows):
+            return
+        self.last = (rows, choices, icons, empty)
+        shown = fitted(rows, self.slots)
+        for index, view in enumerate(self.rows):
+            if index < len(shown):
+                view.show_row(shown[index], choices, icons.get(shown[index].key))
+            if view.isHidden() == (index < len(shown)):
+                view.setVisible(index < len(shown))
+        self.empty.setText("" if rows else empty)
+        if self.empty.isHidden() == (not rows):
+            self.empty.setVisible(not rows)
+        using, waiting = sum(bool(r.open) for r in rows), sum(r.pending for r in rows)
+        self.count.setText(f"사용 중 {using}" if using else f"적용 대기 {waiting}" if waiting else "")
+        rest = len(rows) - len(shown)
+        self.more.setText(f"외 {rest}개…")
+        if self.more.isHidden() == bool(rest):
+            self.more.setVisible(bool(rest))
 
 
 class OutputRow(QWidget):
