@@ -26,6 +26,6 @@ WIN=$(wslpath -w "$PWD"); cd /mnt/c && cmd.exe /c "$WIN\\build.bat --no-pause"
 ## 플랫폼 검증
 
 - 의존성은 uv로 관리한다(`pyproject.toml`, `uv.lock`). `requirements.txt`나 `pip install`을 다시 쓰지 않는다.
-- WSL에서 `QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests`를 실행한다. Windows 전용 검증은 위 빌드로 확인한다.
+- WSL에서 `uv run python scripts/run_tests.py`를 실행한다(여러 프로세스로 나눠 돌린다). 하나만 볼 때는 `QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests -p "test_x.py"`. Windows 전용 검증은 위 빌드로 확인한다.
 - Mac에서는 README의 준비를 마친 뒤 `bash scripts/build-macos.sh`로 DSP 빌드, 테스트, 앱 패키징을 확인한다. Windows 설치 갱신은 WSL에서 수행한다.
 - 수동 워크플로 `.github/workflows/desktop.yml`은 로컬 설치를 변경하지 않는다. 실기기 검증은 마이크 허용·거절, WAV 녹음과 재생, 모니터 켜기·끄기, 장치 분리와 종료를 포함한다.

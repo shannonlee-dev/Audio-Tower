@@ -22,7 +22,7 @@ set "UV_LINK_MODE=copy"
 %UV% sync --locked
 if not "%errorlevel%"=="0" goto failed
 set "SPEAKING_PYTHON=.venv-win\Scripts\python.exe"
-"%SPEAKING_PYTHON%" -m unittest discover -s tests -v
+"%SPEAKING_PYTHON%" scripts\run_tests.py
 if not "%errorlevel%"=="0" goto failed
 if not defined VOLUME_BOOSTER_ROOT set "VOLUME_BOOSTER_ROOT=%USERPROFILE%\__dev\volume-booster"
 dotnet publish "%VOLUME_BOOSTER_ROOT%\src\VolumeBooster.ConsoleHost" -c Release -r win-x64 --self-contained false -o "%VOLUME_BOOSTER_ROOT%\publish\console"

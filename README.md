@@ -129,7 +129,7 @@ bash scripts/build-macos.sh
 
 ```bash
 # WSL·macOS에서 테스트 (Windows 전용 검증은 build.bat에 포함)
-QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests
+uv run python scripts/run_tests.py
 
 # Windows에서 소스로 실행 (build.bat가 만든 환경)
 .venv-win\Scripts\python.exe -m audio_tower
