@@ -806,44 +806,146 @@ class KeyFinderPageTests(unittest.TestCase):
         page.toggle()
         self.assertTrue(own.stopped)
 
-    def test_applied_to_the_studio(self):
-        from audio_tower.qtui.keyfind import APPLY, OPEN_STUDIO
+    def studio_keys(self, key=None):
+        """녹음실's 비트 키 popups on the desk, showing key; returns them and every key chosen
+        through them (SongView's handler and controller.key_changed, in short)."""
         from audio_tower.qtui.kit import Combo
 
-        page = self.make(FakeCapture(self.music, loop=True))
         app = self.desk.app
         key_box, scale_box = Combo(), Combo()
         key_box.set_values(["크로매틱", "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"])
         scale_box.set_values(["단조", "장조"])
+        key_box.current(0 if key is None else key[0] + 1)
+        scale_box.current(0 if key is None or key[1] else 1)
+        app.autotune_key = key
         chosen = []
 
-        def key_changed(_event):  # SongView's handler and controller.key_changed, in short
+        def key_changed(_event):
             index = key_box.current()
-            key = None if index <= 0 else (index - 1, scale_box.current() == 0)
-            chosen.append(key)
-            app.autotune_key = key
+            picked = None if index <= 0 else (index - 1, scale_box.current() == 0)
+            chosen.append(picked)
+            app.autotune_key = picked
 
         key_box.bind("<<ComboboxSelected>>", key_changed)
         app.view = SimpleNamespace(key_box=key_box, scale_box=scale_box)
+        return key_box, scale_box, chosen
+
+    def test_start_turns_the_studio_chromatic_and_the_answer_goes_in_by_itself(self):
+        from audio_tower.qtui.keyfind import APPLY, OPEN_STUDIO
+
+        page = self.make(FakeCapture(self.music, loop=True))
+        key_box, scale_box, chosen = self.studio_keys((4, True))  # the last song's key
         page.start()
+        self.assertEqual(chosen, [None], "크로매틱 the moment it starts")
+        self.assertEqual(key_box.get(), "크로매틱")
         self.finish(page)
-        self.assertEqual(page.state, "done")
-        before = self.boxes(page)[:3] + [page.apply_button.geometry(), page.again_button.geometry()]
-        self.assertEqual(page.apply_button.text(), APPLY)
-        self.assertEqual(chosen, [], "nothing is applied on its own")
-        page.apply_button.click()
-        self.assertEqual(chosen, [(3, False)])
-        self.assertEqual((key_box.get(), scale_box.get()), ("Eb", "장조"))
         self.assertEqual(page.state, "applied")
+        self.assertEqual(chosen, [None, (3, False)])
+        self.assertEqual((key_box.get(), scale_box.get()), ("Eb", "장조"))
+        self.assertEqual(self.chimes, [True])
         self.assertEqual(page.applied_line.full(), "녹음실 비트 키를 E♭장조로 바꿨습니다.")
         self.assertEqual(page.apply_button.text(), OPEN_STUDIO)
+        before = self.boxes(page)[:3] + [page.apply_button.geometry(), page.again_button.geometry()]
+        # 되돌리기: the key from before 분석 시작, not the 크로매틱 in between.
+        page.undo_button.click()
+        self.assertEqual(self.desk.app.autotune_key, (4, True))
+        self.assertEqual((key_box.get(), scale_box.get()), ("E", "단조"))
+        self.assertEqual(page.state, "done")
+        self.assertEqual(page.apply_button.text(), APPLY)
+        page.apply_button.click()  # and in again by hand
+        self.assertEqual(self.desk.app.autotune_key, (3, False))
         after = self.boxes(page)[:3] + [page.apply_button.geometry(), page.again_button.geometry()]
         self.assertEqual(after, before)
         page.apply_button.click()
         self.assertEqual(self.studio, [True])
-        page.again_button.click()  # 다시 분석
+        page.again_button.click()  # 다시 분석: 크로매틱 again
         self.assertEqual(page.state, "listening")
+        self.assertIsNone(self.desk.app.autotune_key)
         page.toggle()
+
+    def test_an_answer_found_on_another_page_goes_in_and_waits_to_be_seen(self):
+        page = self.make(FakeCapture(self.music, loop=True))
+        self.studio_keys()
+        page.start()
+        page.leave()
+        self.finish(page)
+        self.assertEqual(page.state, "applied")
+        self.assertEqual(self.desk.app.autotune_key, (3, False))
+        self.assertEqual(self.chimes, [])
+        self.assertEqual(page.mark(), ("answer", 1.0))
+        page.arrive()
+        self.assertEqual(page.mark(), (None, 0.0))
+
+    def test_a_doubtful_answer_stays_out_until_the_owner_puts_it_in(self):
+        page = self.make(FakeCapture(self.music, loop=True))
+        _key_box, _scale_box, chosen = self.studio_keys((4, True))
+        page.start()
+        deadline = time.monotonic() + 20
+        while page.heard < keyfind.EARLY_SECONDS and time.monotonic() < deadline:
+            self.pump(0.05)
+        page.now_button.click()  # 지금 결과 보기, before it settled
+        self.assertFalse(page.result.settled)
+        self.assertEqual(page.state, "done")
+        self.assertEqual(chosen, [None], "still 크로매틱")
+        page.apply_button.click()
+        self.assertEqual(chosen, [None, (3, False)])
+        self.assertEqual(page.state, "applied")
+
+    def test_cancel_puts_the_studio_key_back_and_other_stops_leave_it_chromatic(self):
+        from audio_tower.qtui.keyfind import CANCELLED, CANCELLED_BACK
+
+        page = self.make(FakeCapture(self.music))
+        key_box, scale_box, _chosen = self.studio_keys((4, False))
+        page.start()
+        page.toggle()  # 취소
+        self.assertEqual(self.desk.app.autotune_key, (4, False))
+        self.assertEqual((key_box.get(), scale_box.get()), ("E", "장조"))
+        self.assertEqual(page.body.text(), CANCELLED_BACK)
+        # A take or the share stopping it: that key was for another song.
+        self.desk.chrome_capture = lambda: FakeCapture(self.music)
+        page.start()
+        page.cancel("녹음이 시작돼 멈췄습니다.")
+        self.assertIsNone(self.desk.app.autotune_key)
+        # 크로매틱 already: nothing to put back, and nothing said about it.
+        page.start()
+        page.toggle()
+        self.assertIsNone(self.desk.app.autotune_key)
+        self.assertEqual(page.body.text(), CANCELLED)
+
+    def test_no_chrome_leaves_the_studio_key_alone(self):
+        page = self.make(FakeCapture(missing=True))
+        _key_box, _scale_box, chosen = self.studio_keys((4, True))
+        page.start()
+        self.assertEqual(page.state, "missing")
+        self.assertEqual(chosen, [])
+
+    def test_a_key_the_owner_picks_while_it_listens_is_kept(self):
+        page = self.make(FakeCapture(self.music, loop=True))
+        key_box, _scale_box, _chosen = self.studio_keys((4, True))
+        page.start()
+        key_box.current(10)  # A, by hand, in 녹음실
+        key_box.event_generate("<<ComboboxSelected>>")
+        mine = self.desk.app.autotune_key
+        self.finish(page)
+        self.assertEqual(page.state, "done")
+        self.assertEqual(self.desk.app.autotune_key, mine)
+        page.start()
+        key_box.current(10)
+        key_box.event_generate("<<ComboboxSelected>>")
+        mine = self.desk.app.autotune_key
+        page.toggle()  # 취소 keeps it too
+        self.assertEqual(self.desk.app.autotune_key, mine)
+
+    def test_a_take_being_tuned_holds_the_key_until_it_ends(self):
+        page = self.make(FakeCapture(self.music, loop=True), state="tuning")
+        _key_box, _scale_box, chosen = self.studio_keys((4, True))
+        page.start()
+        self.assertEqual(chosen, [], "the studio's popups are locked meanwhile")
+        self.desk.app.state = "idle"
+        self.pump(0.3)
+        self.assertEqual(chosen, [None])
+        page.toggle()
+        self.assertEqual(self.desk.app.autotune_key, (4, True))
 
     def test_apply_waits_for_the_studio(self):
         from audio_tower.qtui.keyfind import APPLY_WHY_ENGINE, APPLY_WHY_TUNING
@@ -1094,6 +1196,30 @@ class ConsoleKeyFinderTests(unittest.TestCase):
             view.key_answer_gone()
             self.assertFalse(view.key_from.isHidden())
             self.assertEqual(view.key_answer.toolTip(), KEY_PAGE)
+            # Heard while 녹음실 is on screen: 크로매틱 from 분석 시작 on, then the key by itself,
+            # its row marked there and then; 되돌리기 brings back the key from before.
+            view.key_box.current(5)  # E
+            view.key_box.event_generate("<<ComboboxSelected>>")
+            mine = app.autotune_key
+            settled = keyfind.KeyResult(8, False, .8, .3, (0, True), .02, True, (3, False), 28.8, True)
+            page.state, page.studio_key = "listening", None
+            page.listener = SimpleNamespace(stop=lambda: None, result=lambda: settled,
+                                            chroma=lambda: (0.0,) * 12)
+            page._go_chromatic()
+            self.assertIsNone(app.autotune_key)
+            self.assertEqual(view.key_box.current(), 0)
+            self.assertFalse(view.scale_box.isEnabled())
+            desk.show_studio()
+            view.marks.clear()
+            page._finish()
+            self.assertEqual(app.autotune_key, (8, False))
+            self.assertEqual((view.key_box.get(), view.scale_box.get()), ("Ab", "장조"))
+            self.assertEqual([part.isHidden() for part in line], [False, True, False])
+            self.assertTrue(view.marks.active())
+            self.assertEqual(page.mark(), ("answer", 1.0))
+            desk.show_keyfind()
+            self.assertTrue(page.undo())
+            self.assertEqual(app.autotune_key, mine)
             app.shutdown()
 
     def test_ctrl_f_from_the_keyboard_and_the_share_switch_stop_the_analysis(self):

@@ -12,11 +12,15 @@ Chrome on (never the virtual mic). The stage turns to the answer: the key as the
 where the dB reading stood, 장조 where its unit sat), and beside it a title by how sure it is
 (키를 찾았습니다, or 키가 아직 애매합니다), the key with the same notes, what the answer rests on (the settling bar where it stood while listening, full
 when the key held, and the music heard), how sure it is (the ring's arc, closed for a key that
-held, open where it got to for 애매함; and the words), and 녹음실 비트 키에 넣기, which picks the key in the studio's
-popups exactly as the owner would (되돌리기 then puts the studio's key back the same way).
-Nothing is applied on its own. Ctrl+F starts it and stops it on this page. Leaving the page
-does not stop it: it listens on and the answer waits for the owner's return, with no 띠링 and
-no popup on the other page.
+held, open where it got to for 애매함; and the words), and the buttons.
+
+녹음실's 비트 키 follows along, through the studio's own popups exactly as the owner would pick:
+크로매틱 the moment listening starts (the last song's key would pull this one's notes wrong),
+then the key itself once it settled. 되돌리기 puts back the key from before 분석 시작, and so
+does 취소; any other stop leaves 크로매틱. A doubtful key waits for 녹음실 비트 키에 넣기, and a key
+the owner picks in 녹음실 meanwhile is kept. Ctrl+F starts it and stops it on this page. Leaving
+the page does not stop it: it listens on and the answer waits for the owner's return, with no
+띠링 and no popup on the other page.
 
 Layout, one centred column, every box a fixed size (Nothing Moves):
 
@@ -89,14 +93,15 @@ BUTTON_GAP = 18  # from the words' block to the buttons under it
 # Words, in the order the owner meets them.
 IDLE_TITLE = "Chrome 반주의 키를 찾습니다"
 # What happens once it runs: the second line wherever the first says how to start.
-THEN_LINE = "키가 확실해질 때까지 듣고 띠링 소리로 알려 드립니다."
+THEN_LINE = "키가 확실해지면 녹음실 비트 키에 넣고 띠링 소리로 알려 드립니다."
 IDLE_BODY = f"분석 시작을 누른 뒤 Chrome에서 반주를 재생하세요.\n{THEN_LINE}"
 WAIT_TITLE = "Chrome에서 반주를 재생하세요"
 WAIT_BODY = "소리가 나는 동안만 셉니다. 멈춘 동안은 기다립니다."
 # While it hears music: finding a key, checking that it holds, or not sure yet.
 FIND_TITLE = "키를 찾는 중"
 # The footnote under the chart already says quiet parts do not count; the body does not.
-FIND_BODY = "키가 확실해지면 띠링 소리로 알려 드립니다."
+FIND_BODY = ("찾는 동안 녹음실 비트 키는 크로매틱입니다. "
+             "키가 확실해지면 넣고 띠링 소리로 알려 드립니다.")
 CHECK_TITLE = "키를 확인하는 중"
 CHECK_BODY = "같은 키가 이어지는지 확인하고 있습니다. 막대가 다 차면 띠링 소리로 알려 드립니다."
 MORE_TITLE = "아직 확실하지 않아 더 듣는 중"
@@ -117,17 +122,20 @@ ENGINE_BODY = "튠 엔진을 불러오지 못했습니다.\n앱을 다시 설치
 ENGINE_WHY = "튠 엔진을 불러오지 못해 키 찾기를 쓸 수 없습니다. 앱을 다시 설치하세요."
 NO_NOTES = "음을 찾지 못했습니다.\n반주의 다른 부분을 재생하고 다시 누르세요."
 CANCELLED = "분석을 멈췄습니다.\n다시 누르면 처음부터 듣습니다."
+# 취소 with a key in 녹음실 before 분석 시작: that key is back.
+CANCELLED_BACK = "분석을 멈추고 녹음실 비트 키를 되돌렸습니다.\n다시 누르면 처음부터 듣습니다."
 START, CANCEL = "분석 시작", "취소"
 KEY = say("Ctrl+F")  # 분석 시작 and 취소 on this page (controller.run_shortcut)
 START_TIP = f"Chrome에서 들리는 반주의 키를 찾습니다 ({KEY})"
 CANCEL_TIP = f"분석을 멈춥니다 ({KEY})"
 NOW = "지금 결과 보기"
-NOW_TIP = "지금까지 들은 것으로 결과를 봅니다. 확인을 마치기 전이면 애매함으로 표시됩니다."
+NOW_TIP = ("지금까지 들은 것으로 결과를 봅니다. 확인을 마치기 전이면 애매함으로 표시되고, "
+           "녹음실에는 넣기를 눌러야 들어갑니다.")
 NOW_WHY = f"음악을 {EARLY:.0f}초 들은 뒤 누를 수 있습니다."
 APPLY_TIP = "녹음실의 비트 키와 음계를 이 키로 바꿉니다"
 AGAIN, APPLY, OPEN_STUDIO = "다시 분석", "녹음실 비트 키에 넣기", "녹음실 열기"
 UNDO = "되돌리기"
-UNDO_TIP = "녹음실 비트 키를 넣기 전으로 되돌립니다"
+UNDO_TIP = "녹음실 비트 키를 바꾸기 전으로 되돌립니다"
 APPLY_WHY_ENGINE = "튠 엔진을 불러오지 못해 비트 키를 바꿀 수 없습니다."
 APPLY_WHY_TUNING = "녹음실이 테이크에 튠을 적용하는 중입니다. 끝나면 넣을 수 있습니다."
 SURE, UNSURE = "확실함", "애매함"
@@ -611,8 +619,10 @@ class KeyFinder:
         self.note = ""  # why the last listening stopped, said while idle
         self.missing = (MISSING_TITLE, MISSING_BODY)
         self.result: keyfind.KeyResult | None = None
-        # 녹음실's 비트 키 popups (key, scale) before 녹음실 비트 키에 넣기, for 되돌리기.
+        # 녹음실's 비트 키 popups (key, scale) that 되돌리기 puts back.
         self.before: tuple[int, int] | None = None
+        # The same popups as 분석 시작 found them, once it turned them to 크로매틱.
+        self.studio_key: tuple[int, int] | None = None
         self.undone = ""  # said once 되돌리기 put the studio's key back
         self.listener: keyfind.Listener | None = None
         self.feed: ChromeFeed | None = None
@@ -866,7 +876,7 @@ class KeyFinder:
     # --- actions ----------------------------------------------------------------------------
     def toggle(self):
         if self.state == "listening":
-            self.cancel(CANCELLED)
+            self.cancel(CANCELLED_BACK if self._put_back() else CANCELLED)
         else:
             self.start()
 
@@ -874,7 +884,7 @@ class KeyFinder:
         if self.state == "listening" or self.blocked():
             return
         self.result, self.note, self.before, self.undone = None, "", None, ""
-        self.unseen = False
+        self.unseen, self.studio_key = False, None
         gone = getattr(getattr(self.desk.app, "view", None), "key_answer_gone", None)
         if gone is not None:
             gone()  # a key put in 녹음실 before now has no answer here to go back to
@@ -894,8 +904,30 @@ class KeyFinder:
         self.heard, self.heard_at = 0.0, time.monotonic()
         self.progress_now = keyfind.Progress()
         self.bars.show_chroma([0.0] * 12)
+        self._go_chromatic()
         self.timer.start()
         self.update()
+
+    def _go_chromatic(self):
+        """녹음실's 비트 키 to 크로매틱 while it listens, once per run. A take being tuned locks
+        the popups: poll tries again until it ends."""
+        view = getattr(self.desk.app, "view", None)
+        if self.studio_key is not None or view is None or self.apply_why():
+            return
+        self.studio_key = (view.key_box.current(), view.scale_box.current())
+        if self.desk.app.autotune_key is not None:
+            self._pick(0, self.studio_key[1], None)
+
+    def _still_chromatic(self) -> bool:
+        """녹음실 is as _go_chromatic left it: no key picked there since."""
+        return self.studio_key is not None and self.desk.app.autotune_key is None
+
+    def _put_back(self) -> bool:
+        """취소: the key 분석 시작 took out of 녹음실 goes back in; True when there was one."""
+        if not self._still_chromatic() or self.studio_key[0] <= 0 or self.apply_why():
+            return False
+        key_index, scale_index = self.studio_key
+        return self._pick(key_index, scale_index, (key_index - 1, scale_index == 0))
 
     def _release(self):
         self.timer.stop()
@@ -932,7 +964,7 @@ class KeyFinder:
             return None, 0.0
         if self.state == "listening":
             return "listening", self.progress_now.fraction
-        if self.unseen and self.state == "done":
+        if self.unseen and self.state in ("done", "applied"):
             return "answer", 1.0
         return None, 0.0
 
@@ -961,6 +993,7 @@ class KeyFinder:
         if listener.error is not None or (not listener.finished and not feed.alive()):
             self._lost()
             return
+        self._go_chromatic()
         seconds, _level, chroma = listener.snapshot()
         if seconds > self.heard:
             self.heard, self.heard_at = seconds, time.monotonic()
@@ -979,7 +1012,8 @@ class KeyFinder:
 
     def _finish(self, chime=True):
         """The answer: the listener ended by itself (the 띠링, only while this page is on
-        screen), or 지금 결과 보기 (no chime: the owner is looking)."""
+        screen), or 지금 결과 보기 (no chime: the owner is looking). A settled key goes into
+        녹음실 at once, unless the owner picked one there meanwhile."""
         listener = self._release()
         result = listener.result() if listener is not None else None
         if result is None:
@@ -991,7 +1025,8 @@ class KeyFinder:
         self.result, self.state = result, "done"
         self.unseen = self.away
         self.bars.show_chroma(listener.chroma(), result.key)
-        self.update()
+        if not (result.settled and self._still_chromatic() and self.apply(self.studio_key)):
+            self.update()
         if not chime or self.away:
             return
         try:
@@ -1012,14 +1047,15 @@ class KeyFinder:
         else:
             self.apply()
 
-    def apply(self) -> bool:
+    def apply(self, before=None) -> bool:
         """Pick the key in 녹음실's 비트 키 popups and run the studio's own handler, as the
-        owner's choice there would: the tuner takes it through controller.key_changed."""
+        owner's choice there would: the tuner takes it through controller.key_changed.
+        before: the popups 되돌리기 puts back (as they are now when not given)."""
         if self.result is None or self.state not in ("done", "applied") or self.apply_why():
             return False
         app = self.desk.app
         view = app.view
-        before = (view.key_box.current(), view.scale_box.current())
+        before = before or (view.key_box.current(), view.scale_box.current())
         tonic, minor = self.result.key
         if not self._pick(tonic + 1, 0 if minor else 1, (tonic, minor)):  # 단조, 장조
             return False
@@ -1031,12 +1067,14 @@ class KeyFinder:
         if source is not None:
             _words, kind, line = confidence(self.result)
             source(self.result.key, kind == "check", line, self.desk.show_keyfind)
+            if self.away and self.desk.on_page(view.body):
+                view.arrive()  # 녹음실 is on screen already: its 비트 키 row is marked now
         self.update()
         return True
 
     def undo(self) -> bool:
-        """Put 녹음실's 비트 키 back as it was before 녹음실 비트 키에 넣기, through the same
-        popups and handler."""
+        """Put 녹음실's 비트 키 back as it was before the key went in (before 분석 시작 when it
+        went in by itself), through the same popups and handler."""
         if self.state != "applied" or self.before is None or self.apply_why():
             return False
         key_index, scale_index = self.before
@@ -1050,13 +1088,16 @@ class KeyFinder:
 
     def _pick(self, key_index, scale_index, key) -> bool:
         """Choose in the studio's 비트 키 popups and run its handler, as the owner would; True
-        when the tuner took key."""
+        when the tuner took key; else the popups show again what it has."""
         app = self.desk.app
         view = app.view
+        shown = (view.key_box.current(), view.scale_box.current())
         view.key_box.current(key_index)
         view.scale_box.current(scale_index)
         view.key_box.event_generate("<<ComboboxSelected>>")
         if app.autotune_key != key:
+            view.key_box.current(shown[0])
+            view.scale_box.current(shown[1])
             self.update()
             return False
         return True
