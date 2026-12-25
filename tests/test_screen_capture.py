@@ -86,7 +86,7 @@ def _desk(calls, live=True):
                            cable_button=SimpleNamespace(invoke=lambda: calls.append("cable")))
     app = SimpleNamespace(monitor_on=live, dual=False, state="idle", native_audio=True,
                           autotune_ready=True,
-                          monitor=SimpleNamespace(using_native=False, open_outputs=("CABLE Input",)),
+                          monitor=SimpleNamespace(using_native=False, holds_mic=False, open_outputs=("CABLE Input",)),
                           toggle_destination=lambda _: calls.append("dest"),
                           show_warning=lambda *a: calls.append("warn"))
     cable = SimpleNamespace(capture=True, name="CABLE Output", muted=False, percent=80)
@@ -189,11 +189,11 @@ class QtScreenCapturePage(QtPage):
         self.assertEqual(bar.warning.property("tone"), "quiet")
         bar.mode.current(0)
         bar.mic.current(2)  # 실제 마이크, opened exclusively by the monitor
-        desk.app.monitor.using_native = True
+        desk.app.monitor.holds_mic = True
         bar.update()
         self.assertIn("독점", bar.warning.text())
         self.assertEqual(bar.warning.property("tone"), "amber")
-        desk.app.monitor.using_native = False
+        desk.app.monitor.holds_mic = False
         bar.update()
         self.assertEqual(bar.warning.property("tone"), "quiet")
 

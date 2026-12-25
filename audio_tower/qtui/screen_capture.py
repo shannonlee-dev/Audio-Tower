@@ -389,8 +389,8 @@ class ScreenCapture:
                 note = "현재 가상 마이크로 보내는 소리가 없습니다."
             else:
                 note = say("녹화 입력이 CABLE Output인지 확인하세요. 기본 마이크와 다를 수 있습니다.")
-        elif mic == "raw" and app.monitor_on and app.monitor.using_native:
-            note, tone = "마이크를 Audio Tower가 독점 중이면 원본 녹음이 안 될 수 있습니다.", "amber"
+        elif mic == "raw" and app.monitor_on and app.monitor.holds_mic:
+            note, tone = "내 목소리를 듣는 동안은 Audio Tower가 마이크를 독점해 원본 녹음이 안 될 수 있습니다.", "amber"
         if self.captured[0] == MIC_ONLY:
             audio = "앱 소리: 담지 않음"
         self.guide_audio.configure(text=audio)

@@ -241,6 +241,35 @@ class MonitoringTests(unittest.TestCase):
         monitor.stop()
 
 
+class MicrophoneModeTests(unittest.TestCase):
+    """The engine keeps the mic to itself only while I hear my voice on the MiniFuse."""
+
+    CABLE = "CABLE Input(VB-Audio Virtual Cable)"
+
+    def modes(self, *outputs, refuse=()):
+        from audio_tower.platforms.windows.native import NativeMonitor
+
+        native = object.__new__(NativeMonitor)
+        native.running, native.exclusive_input, tried = False, False, []
+
+        def start(*args):
+            tried.append(args[-3])
+            return args[-3] not in refuse
+        native.info = lambda: type("Info", (), {"input_exclusive": tried[-1]})()
+        native._start(start, "Mic", *outputs)
+        self.assertEqual(native.exclusive_input, bool(tried[-1]))
+        return tried
+
+    def test_only_the_minifuse_takes_the_mic(self):
+        fuse, buds = "Main Left/Right(2- MiniFuse 1 Start)", "헤드폰(JBL Tour Pro 3)"
+        self.assertEqual(self.modes(fuse), [1])
+        self.assertEqual(self.modes(fuse, self.CABLE), [1])
+        self.assertEqual(self.modes(buds, fuse), [1])
+        for outputs in ((buds,), (self.CABLE,), (buds, self.CABLE), ("스피커(Realtek(R) Audio)",)):
+            self.assertEqual(self.modes(*outputs), [0], outputs)  # other apps can open the mic
+        self.assertEqual(self.modes(fuse, refuse=(1,)), [1, 0])  # exclusive is not allowed here
+
+
 class FakeNative:
     """Stands in for tune.NativeMonitor (the C++ WASAPI engine)."""
 
