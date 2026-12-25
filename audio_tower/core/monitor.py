@@ -185,9 +185,14 @@ class Monitor:
         tuner = self.tuner  # the PortAudio fallback only analyses while tuning
         return tuner.state() if tuner is not None else None
 
+    @property
+    def holds_mic(self) -> bool:
+        """True while no other app can open the microphone."""
+        return self.using_native and self.native.exclusive_input
+
     def capture_audio(self, base):
         """Recorder input while the native monitor owns the mic, else None."""
-        if self.using_native and self.native.exclusive_input:
+        if self.holds_mic:
             return self.capture(base, self.native)
         return None
 

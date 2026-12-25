@@ -1071,6 +1071,148 @@ class OtherAppsTests(unittest.TestCase):
 
 
 @unittest.skipIf(QApplication is None, "PySide6 required")
+class AppMicsCardTests(unittest.TestCase):
+    """앱 마이크: a popup per app, and the virtual mic's line to the apps that hold it open."""
+    CABLE, MIC = "CABLE Output(VB-Audio Virtual Cable)", "Mic(MiniFuse 1)"
+
+    def setUp(self):
+        qt()
+
+    def board(self, mics, width=1144):
+        from audio_tower.qtui.paths import Board
+
+        b = Board()
+        self.addCleanup(b.deleteLater)
+        b.resize(width, b.height())
+        devices = {"USB": Output("USB", "MiniFuse 1", "라인 출력"),
+                   "Buds": Output("Buds", "Buds", "이어폰", .2, default=True)}
+        # Chrome plays straight into the cable too: its line shares the gap over the card.
+        state = {"Chrome": [dict(Output="CABLE Input", Peak=.3, Muted=False),
+                            dict(Output="Buds", Peak=.3, Muted=False)], "Receivers": ["Teams"]}
+        b.draw("Mic", "USB", True, True, True, .2, .3, .1, True, "VER1", -22.0, -24.0, .2,
+               routes(state, "USB"), True, devices=devices, default_output="Buds", partner="USB",
+               voice_target="Buds", mirror="Buds", mics=mics)
+        b._place()
+        return b
+
+    def row(self, key="chrome", **opts):
+        from audio_tower.core.app_mics import MicRow
+        return MicRow(key, key.title(), **opts)
+
+    def test_the_line_is_lit_only_while_an_app_holds_the_virtual_mic_open(self):
+        from audio_tower.qtui.theme import VIRTUAL
+
+        for rows, on, word in (((), False, ""),
+                               ((self.row(),), False, ""),
+                               ((self.row(mic=self.CABLE),), False, "대기"),  # picked is not open
+                               ((self.row(open=(self.MIC,)),), False, ""),
+                               ((self.row(mic=self.CABLE, open=(self.MIC,)),), False, ""),
+                               ((self.row(open=(self.CABLE,)),), True, "")):
+            line = self.board(rows).segment("mics")
+            self.assertEqual((line.src, line.dst, line.color, line.on, line.label),
+                             ("virtual", "mics", VIRTUAL, on, word), rows)
+        self.assertIsNone(self.board(None).segment("mics"))  # no per-app microphone: no line
+
+    def test_its_line_goes_round_the_devices_and_crosses_nothing(self):
+        rows = (self.row(mic=self.CABLE, open=(self.CABLE,)),)
+        for width in (1144, 1400, 1760):
+            for short in (False, True):
+                b = self.board(rows, width)
+                b.short(short)
+                b._place()
+                line = b.segment("mics")
+                points = b.routes[id(line)].points
+                self.assertLess(max(x for x, _ in points), b.width())
+                self.assertGreater(max(x for x, _ in points), b.boxes["outputs"].right())
+                for other in b.segments:
+                    if other is not line:
+                        self.assertEqual(crossings(points, b.routes[id(other)].points), [],
+                                         (width, short, other))
+
+    def card(self):
+        from audio_tower.qtui.paths import MicsCard
+
+        picks, opened = [], []
+        card = MicsCard(lambda *a: picks.append(a), lambda name: name, lambda: opened.append(True))
+        self.addCleanup(card.deleteLater)
+        return card, picks, opened
+
+    def test_rows_show_the_pick_and_choosing_runs_it_once(self):
+        choices = ["Windows 기본", self.CABLE, self.MIC]
+        card, picks, _ = self.card()
+        card.set_rows((self.row(mic=self.CABLE), self.row("zoom", mic="연결 안 된 장치")), choices, {})
+        first, second = card.rows[0].pick, card.rows[1].pick
+        self.assertEqual((first.get(), second.get()), (self.CABLE, "연결 안 된 장치"))
+        self.assertEqual(first["values"], tuple(choices))  # an unplugged one only where it is picked
+        self.assertEqual(picks, [])  # drawing never picks
+        first.setCurrentIndex(2)
+        first.activated.emit(2)
+        first.setCurrentIndex(1)
+        first.activated.emit(1)  # what it has already: nothing to do
+        self.assertEqual(picks, [("chrome", self.MIC)])
+
+    def test_the_wheel_over_a_row_never_changes_its_microphone(self):
+        from PySide6.QtCore import QPoint, QPointF
+        from PySide6.QtGui import QWheelEvent
+
+        card, picks, _ = self.card()
+        card.set_rows((self.row(),), ["Windows 기본", self.CABLE], {})
+        pick = card.rows[0].pick
+        event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, -120),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(pick, event)
+        self.assertEqual((pick.get(), picks), ("Windows 기본", []))
+        self.assertFalse(event.isAccepted())  # the page scrolls
+
+    def test_more_apps_than_slots_open_the_whole_list(self):
+        card, _, opened = self.card()
+        rows = tuple(self.row(f"app{i}") for i in range(6))
+        card.set_rows(rows, ["Windows 기본"], {})
+        self.assertEqual(sum(not r.isHidden() for r in card.rows), 4)
+        self.assertEqual(card.more.text(), "외 2개…")
+        card.short(True)
+        self.assertEqual(sum(not r.isHidden() for r in card.rows), 3)
+        self.assertEqual(card.more.text(), "외 3개…")
+        card.more.click()
+        self.assertEqual(opened, [True])
+        card.set_rows((), [], {}, "없음")
+        self.assertTrue(card.more.isHidden())
+        self.assertEqual((card.empty.text(), card.empty.isHidden()), ("없음", False))
+
+    def test_the_console_sends_the_endpoint_and_draws_what_windows_answers(self):
+        from types import SimpleNamespace as NS
+
+        from audio_tower.core.app_mics import AppMic
+        from audio_tower.qtui.console import Console
+
+        desk = object.__new__(Console)
+        sent, said = [], []
+        desk.mics = NS(state={"chrome": AppMic("", ("id-mic",)), "msedge": AppMic()}, error="",
+                       take_failed=lambda: [], assign=lambda *a: sent.append(a))
+        desk.mic_sheet = []
+        page = desk._map_page()
+        self.addCleanup(page.deleteLater)
+        self.assertFalse(desk.mics_card.isHidden())
+        desk.say = said.append
+        desk.endpoints = NS(items={"a": NS(name=self.CABLE, key="id-cable", capture=True),
+                                   "b": NS(name=self.MIC, key="id-mic", capture=True),
+                                   "c": NS(name="Speakers", key="id-out", capture=False)})
+        desk._render_mics(desk._mic_apps({}))
+        row = desk.mics_card.rows[0]
+        self.assertEqual(row.pick["values"], ("Windows 기본", self.CABLE, self.MIC))
+        self.assertEqual(desk.mic_name(self.CABLE), "가상 마이크")
+        desk.assign_mic("msedge", self.CABLE)
+        self.assertEqual((sent, said), ([("msedge", "id-cable")], []))
+        desk.assign_mic("chrome", self.CABLE)  # it is listening: the new one waits, and says so
+        self.assertEqual(len(said), 1)
+        desk.assign_mic("chrome", "Windows 기본")
+        self.assertEqual(sent[-1], ("chrome", ""))
+        desk.assign_mic("chrome", "Speakers")  # not a microphone
+        self.assertEqual(len(sent), 3)
+
+
+@unittest.skipIf(QApplication is None, "PySide6 required")
 class DeviceListTests(unittest.TestCase):
     """듣는 장치 is a device list: the same row for every device, a 목소리 switch on each row
     where my voice can go there, connectors landing on their device's row."""

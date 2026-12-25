@@ -42,7 +42,8 @@ class _Info(ctypes.Structure):
 
 
 class NativeMonitor:
-    """Low-latency WASAPI monitor in the DLL (exclusive mic, shared headphones).
+    """Low-latency WASAPI monitor in the DLL (shared headphones; the mic exclusive while I
+    listen to my voice on the MiniFuse, else shared with other apps).
 
     The tuner runs inside the C++ audio thread. Devices are matched by the endpoint
     name Windows shows, which is what PortAudio's WASAPI host reports too.
@@ -66,8 +67,11 @@ class NativeMonitor:
         encoded = [name.encode() for name in names]
         error = ctypes.create_string_buffer(1024)
         failures = []
-        # Exclusive input gives 3 ms buffers; it fails if another app holds the mic.
-        for exclusive in (1, 0):
+        # Exclusive input gives 3 ms buffers but takes the mic from every other app, one already
+        # using it too: only for my voice in the MiniFuse's earphones. It fails where the
+        # driver or the Windows sound settings do not allow it.
+        interface = any("minifuse" in name.lower() for name in names[1:])
+        for exclusive in (1, 0) if interface else (0,):
             if start(*encoded, exclusive, error, 1024):
                 self.running = True
                 self._out_of_key = self._mix = 0
